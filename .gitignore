@@ -1,0 +1,6 @@
+/runtime/
+/GoNuts.exe
+/ui/WinterHud.exe
+*.log
+*.dmp
+*.sav
