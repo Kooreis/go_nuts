@@ -233,7 +233,7 @@ namespace GoNuts {
                 string title=waiting ? "Go Nuts" : won ? "Stash complete" : "Winter is here";
                 Text(dc,title,TitleFont,22,Parchment,75,10);
                 if (waiting) {
-                    Text(dc,"Waiting for the park",BodyFont,13,Muted,76,42);
+                    Text(dc,"Press Space at the beach prompt",BodyFont,13,Muted,76,42);
                 } else {
                     Text(dc,State.Held+" / "+State.Quota+" nuts   ·   F7  Replay",BodyFont,13,won ? Honey : Muted,76,42);
                 }

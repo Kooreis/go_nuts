@@ -15,6 +15,7 @@ local deadline, round, baseline, lastTime = 0, 0, 0, 0
 local items, planted = {}, {}
 local lastLine, lastLog, lastError = "", 0, ""
 local fog, originalDensity, lastWeather, lastSearch
+local sawIntroJump, playableSince, viewOrigin = false, nil, nil
 
 local function valid(obj)
     return obj and obj:IsValid()
@@ -133,6 +134,26 @@ local function weather(now, world, pawn)
     end
 end
 
+local function hasControl(pc, pawn, now)
+    if round > 0 then return true end
+    if pawn.bIsIntroJump then sawIntroJump = true; return false end
+    local camera = pc:GetViewTarget()
+    if not valid(camera) or camera:GetFullName() ~= pawn:GetFullName() then
+        playableSince, viewOrigin = nil, nil
+        return false
+    end
+    if sawIntroJump then return true end
+    -- A profile can already be past the beach tutorial. Movement confirms that
+    -- the pawn is under control on this path, including a jump between samples.
+    local p = pawn:K2_GetActorLocation()
+    if not playableSince then
+        playableSince, viewOrigin = now, {X=p.X,Y=p.Y}
+    end
+    local input = pawn.MoveInput
+    return now - playableSince >= 5 and input.X^2 + input.Y^2 > 0.01
+        and (p.X-viewOrigin.X)^2 + (p.Y-viewOrigin.Y)^2 > 35^2
+end
+
 local function tick()
     local world, pc = UE.GetWorld(), UE.GetPlayerController()
     if not valid(world) or not valid(pc) then return end
@@ -150,8 +171,8 @@ local function tick()
     local now = math.max(lastTime, os.time())
     lastTime = now
     if requested and phase ~= "playing" then
-        -- Streaming and the initial fall can precede the first ground contact.
-        if not pawn.OnGround then emit(); return end
+        local control = hasControl(pc, pawn, now)
+        if not control or not pawn.OnGround then emit(); return end
         local count = scatter(pawn)
         if count == 0 then emit(); return end
         round, baseline = round + 1, possessions(pawn.InventoryComp)

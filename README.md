@@ -6,7 +6,7 @@ Winter reaches the park in three minutes. Guide the squirrel through the grounds
 
 Download **GoNuts-Windows-x64.zip**, extract the entire archive into a writable folder, and double-click **GoNuts.exe**. The build includes the Windows park, squirrel and movement runtime. It opens a solo round directly in the park. [Download the Windows release](https://github.com/Kooreis/go_nuts/releases/latest)
 
-Move with the park’s regular squirrel controls. Walk over an acorn cache to collect it. The mode plants caches around your starting position on surfaces the squirrel can reach. Fresh acorns, walnuts and almonds carried in your inventory count toward the quota. Nuts in chests and nuts you held when the round began do not count. Dropping or eating nuts lowers your total until you win.
+Press **Space** when the beach prompts you to jump. The countdown begins after the squirrel lands and you have control. Move with the park’s regular squirrel controls and walk over an acorn cache to collect it. The mode plants caches around your starting position on supported surfaces. Fresh acorns, walnuts and almonds carried in your inventory count toward the quota. Nuts in chests and nuts you held when the round began do not count. Dropping or eating nuts lowers your total until you win.
 
 The HUD shows the countdown and your current haul. Snow and wind build as winter approaches. **F7** starts another round after a win or loss. A replay plants a new set of caches around the squirrel. Close the game window to exit. Go Nuts keeps its profile in `%LOCALAPPDATA%\Go Nuts\Winter Run`.
 
