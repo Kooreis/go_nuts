@@ -16,6 +16,7 @@ local items, planted = {}, {}
 local lastLine, lastLog, lastError = "", 0, ""
 local fog, originalDensity, lastWeather, lastSearch
 local sawIntroJump, playableSince, viewOrigin = false, nil, nil
+local introReleasedAt, airborneAfterIntro = nil, false
 
 local function valid(obj)
     return obj and obj:IsValid()
@@ -142,7 +143,13 @@ local function hasControl(pc, pawn, now)
         playableSince, viewOrigin = nil, nil
         return false
     end
-    if sawIntroJump then return true end
+    if sawIntroJump then
+        if not introReleasedAt then introReleasedAt = now end
+        if not pawn.OnGround then airborneAfterIntro = true; return false end
+        -- OnGround can remain true for the input frame before take-off.
+        -- The ground dwell covers low frame rates that miss the airborne samples.
+        return airborneAfterIntro or now - introReleasedAt >= 3
+    end
     -- A profile can already be past the beach tutorial. Movement confirms that
     -- the pawn is under control on this path, including a jump between samples.
     local p = pawn:K2_GetActorLocation()
