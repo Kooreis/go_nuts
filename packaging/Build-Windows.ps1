@@ -2,13 +2,18 @@
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$UE4SSZip,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$EosSdkDirectory = $env:GO_NUTS_EOS_SDK,
+    [ValidateSet('steam','epic','direct')][string]$Channel,
+    [switch]$UpdateOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (!$Channel) { $Channel = (Get-Content -LiteralPath (Join-Path $project 'platform/channel.txt')).Trim() }
+if ($Channel -eq 'epic' -and !$EosSdkDirectory) { throw 'Supply -EosSdkDirectory to build the Epic channel.' }
 $game = (Resolve-Path -LiteralPath $GameDirectory).ProviderPath
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if ($output -eq $project -or $output.StartsWith($project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -22,7 +27,8 @@ if ((Get-FileHash -LiteralPath $shipping).Hash -ne '30baa04a23ba6e374cd849c6e250
     throw 'This release targets a different Squirreled Away shipping executable.'
 }
 [void][IO.Directory]::CreateDirectory($output)
-$archivePath = Join-Path $output 'GoNuts-Windows-x64.zip'
+$archiveName = 'GoNuts-' + $Channel + '-Windows-x64' + $(if ($UpdateOnly) {'-Update'}) + '.zip'
+$archivePath = Join-Path $output $archiveName
 if (Test-Path -LiteralPath $archivePath) { throw 'A release zip already exists here. Select a new output directory for this build.' }
 $stage = Join-Path $output ('staging-' + [Guid]::NewGuid().ToString('N'))
 $runtime = Join-Path $stage 'runtime'
@@ -34,6 +40,7 @@ function Copy-ReleaseFile([string]$Source, [string]$Destination) {
     [IO.File]::Copy($Source, $Destination, $false)
 }
 
+if (!$UpdateOnly) {
 # Source the original staging manifest and the five observed cooked containers.
 # No directory tree from an installed game, profile or analysis project is copied wholesale.
 $looseList = Get-Content -LiteralPath (Join-Path $game 'Manifest_NonUFSFiles_Win64.txt')
@@ -61,16 +68,29 @@ try {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path, $false)
     }
 } finally { $package.Dispose() }
+}
 $modPath = Join-Path $binaryDir 'ue4ss/Mods'
+if ($UpdateOnly) { [void][IO.Directory]::CreateDirectory($modPath) }
 [IO.File]::WriteAllText((Join-Path $modPath 'mods.txt'), "GoNuts : 1`r`n")
 foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project 'mod/Scripts') -Filter '*.lua' -File)) {
     Copy-ReleaseFile $file.FullName (Join-Path $modPath ('GoNuts/Scripts/' + $file.Name))
 }
 
-$sources = @('README.md','THIRD-PARTY-NOTICES.md','Play.ps1','launcher/GoNuts.cs','ui/WinterHud.cs')
+$sources = @('README.md','THIRD-PARTY-NOTICES.md','Play.ps1','launcher/GoNuts.cs','ui/WinterHud.cs','ui/Build-Branch.ps1',
+    'platform/Accounts.cs','platform/SteamAccount.cs','platform/EpicAccount.cs','platform/channel.txt')
+$sources += Get-ChildItem -LiteralPath (Join-Path $project 'ui') -Filter 'Branch*.cs' -File | ForEach-Object { 'ui/' + $_.Name }
+$sources += Get-ChildItem -LiteralPath (Join-Path $project 'network') -Filter '*.cs' -File | ForEach-Object { 'network/' + $_.Name }
 foreach ($name in $sources) { Copy-ReleaseFile (Join-Path $project $name) (Join-Path $stage $name) }
-& (Join-Path $project 'Play.ps1') -BuildOnly -OutputDirectory $stage
-foreach ($name in @('GoNuts.exe','ui/WinterHud.exe','runtime/SquirrelGame/Binaries/Win64/ue4ss/Mods/GoNuts/Scripts/main.lua')) {
+[IO.File]::WriteAllText((Join-Path $stage 'platform/channel.txt'), "$Channel`n")
+& (Join-Path $stage 'Play.ps1') -BuildOnly -OutputDirectory $stage -EosSdkDirectory $EosSdkDirectory
+if ($EosSdkDirectory) {
+    foreach ($notice in @('license.txt','ThirdPartySoftwareNotice.txt')) {
+        $source = Join-Path $EosSdkDirectory $notice
+        if (Test-Path -LiteralPath $source) { Copy-ReleaseFile $source (Join-Path $stage "platform/$notice") }
+    }
+}
+foreach ($name in @('GoNuts.exe','ui/WinterHud.exe','ui/Branch.exe','network/ForestRoom.exe','platform/Accounts.exe',
+                   'runtime/SquirrelGame/Binaries/Win64/ue4ss/Mods/GoNuts/Scripts/main.lua')) {
     if (![IO.File]::Exists((Join-Path $stage $name))) { throw "Missing release output $name" }
 }
 
@@ -95,5 +115,5 @@ try {
 } finally { $digest.Dispose(); $archive.Dispose() }
 [IO.File]::Move($partial, $archivePath)
 $checksum = (Get-FileHash -LiteralPath $archivePath).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText("$archivePath.sha256", "$checksum  GoNuts-Windows-x64.zip`n")
+[IO.File]::WriteAllText("$archivePath.sha256", "$checksum  $archiveName`n")
 [pscustomobject]@{ Archive=$archivePath; SHA256=$checksum; Stage=$stage; Files=$files.Count; Bytes=(Get-Item -LiteralPath $archivePath).Length }

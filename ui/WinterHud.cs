@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -16,6 +18,7 @@ namespace GoNuts {
         internal string Phase = "waiting";
         internal int Remaining, Duration, Held, Quota;
         internal double Received;
+        internal bool RoomMode;
         private static readonly Regex Message = new Regex(
             @"\[GoNuts\]\s+state\s+(waiting|playing|won|lost)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -40,6 +43,32 @@ namespace GoNuts {
             if (Phase == "lost") return 1;
             double progress = 1 - Math.Min(1, Seconds(now) / Math.Max(1, Duration));
             return progress * progress;
+        }
+    }
+
+    internal sealed class RoomWeather {
+        private readonly string path;
+        private readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        internal RoomWeather(string session) { path=Path.Combine(session,"companion.json"); }
+        internal void Poll(RunState state, double now) {
+            try {
+                using (var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                using (var reader=new StreamReader(stream)) {
+                    var room=json.Deserialize<Dictionary<string,object>>(reader.ReadToEnd());
+                    state.Phase=(string)room["phase"];
+                    if (state.Phase!="playing") return;
+                    state.Duration=(int)room["duration"];
+                    state.Quota=(int)room["quota"];
+                    int remaining=(int)room["remaining"];
+                    if (remaining!=state.Remaining || state.Received==0) state.Received=now;
+                    state.Remaining=remaining;
+                    state.Held=0;
+                    foreach (object entry in (System.Collections.IEnumerable)room["players"]) {
+                        var member=(Dictionary<string,object>)entry;
+                        if (Object.Equals(member["id"],room["localId"])) state.Held=(int)member["nuts"];
+                    }
+                }
+            } catch (IOException) { }
         }
     }
 
@@ -145,6 +174,7 @@ namespace GoNuts {
         protected override void OnRender(DrawingContext dc) {
             double w = ActualWidth, h = ActualHeight;
             if (w < 100 || h < 100) return;
+            if (State.RoomMode && State.Phase!="playing") return;
             double uiScale = Math.Min(1.35, Math.Max(0.62, Math.Min(w/1150, h/720)));
             double winter = State.Winter(Time);
             if (winter > 0.001) Atmosphere(dc, w, h, uiScale, winter);
@@ -219,7 +249,7 @@ namespace GoNuts {
                 int left=(int)Math.Ceiling(seconds);
                 string time=(left/60).ToString()+":"+(left%60).ToString("00");
                 string nuts=State.Held.ToString()+" / "+State.Quota.ToString();
-                Text(dc,"Winter in",BodyFont,12,Muted,75,10);
+                Text(dc,left>0?"Winter in":"Winter is here",BodyFont,12,Muted,75,10);
                 Text(dc,time,NumberFont,29,Parchment,73,24);
                 dc.DrawLine(Stitch,new Point(188,17),new Point(188,56));
                 Text(dc,"Nuts gathered",BodyFont,12,Muted,204,10);
@@ -261,14 +291,17 @@ namespace GoNuts {
     internal sealed class Overlay : Window {
         private readonly Process game;
         private readonly StateLog log;
+        private readonly RoomWeather weather;
         private readonly WinterView view = new WinterView();
         private readonly Stopwatch time = Stopwatch.StartNew();
         private readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Background);
         private IntPtr hwnd;
         private double nextPoll;
         private bool mapped;
-        internal Overlay(Process process,string logPath) {
-            game=process; log=new StateLog(logPath);
+        internal Overlay(Process process,string logPath,string session) {
+            game=process;
+            if (session==null) log=new StateLog(logPath);
+            else { weather=new RoomWeather(session); view.State.RoomMode=true; }
             Title="Go Nuts winter HUD"; WindowStyle=WindowStyle.None; AllowsTransparency=true;
             Background=Brushes.Transparent; ResizeMode=ResizeMode.NoResize; ShowInTaskbar=false;
             ShowActivated=false; Focusable=false; Left=-32000; Top=-32000; Width=1; Height=1;
@@ -298,7 +331,8 @@ namespace GoNuts {
                 nextPoll=view.Time+0.16;
                 if (game.HasExited) { Close(); return; }
                 EnsureInputStyles();
-                log.Poll(view.State,view.Time);
+                if (weather==null) log.Poll(view.State,view.Time);
+                else weather.Poll(view.State,view.Time);
                 game.Refresh();
                 IntPtr target=game.MainWindowHandle;
                 uint active;
@@ -322,11 +356,12 @@ namespace GoNuts {
         [STAThread]
         internal static int Main(string[] args) {
             try {
-                string log=null, preview=null; int pid=0;
+                string log=null, preview=null, session=null; int pid=0;
                 for (int i=0;i<args.Length;i+=2) {
                     if (i+1>=args.Length) return 2;
                     switch(args[i]) {
                         case "--log": log=args[i+1]; break;
+                        case "--session": session=args[i+1]; break;
                         case "--pid": if (!int.TryParse(args[i+1],out pid)) return 2; break;
                         case "--preview": preview=args[i+1]; break;
                         default: return 2;
@@ -342,11 +377,11 @@ namespace GoNuts {
                     using (FileStream f=File.Create(preview)) png.Save(f);
                     return 0;
                 }
-                if (pid<=0 || String.IsNullOrEmpty(log)) return 2;
+                if (pid<=0 || (String.IsNullOrEmpty(log) && String.IsNullOrEmpty(session))) return 2;
                 try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
                 catch (EntryPointNotFoundException) { Native.SetProcessDPIAware(); }
                 Application app=new Application();
-                return app.Run(new Overlay(Process.GetProcessById(pid),log));
+                return app.Run(new Overlay(Process.GetProcessById(pid),log,session));
             } catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
         }
     }

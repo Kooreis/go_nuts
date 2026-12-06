@@ -1,32 +1,35 @@
 # Go Nuts
 
-Winter reaches the park in three minutes. Guide the squirrel through the grounds, climb for a better view, and bring twelve nuts back in your inventory before the blizzard arrives.
+Bring your haul back to the entrance before winter claims the branch. Up to eight squirrels share a round across four maps. Walk over marked caches in the soil and bark, keep an eye on your stamina, and help KO'd friends back to their feet.
 
 ## Play on Windows
 
-Download **GoNuts-Windows-x64.zip**, extract the entire archive into a writable folder, and double-click **GoNuts.exe**. The build includes the Windows park, squirrel and movement runtime. It opens a solo round directly in the park. [Download the Windows release](https://github.com/Kooreis/go_nuts/releases/latest)
+For an update ZIP, extract a fresh copy of the [Go Nuts v1 Windows release](https://github.com/Kooreis/go_nuts/releases/tag/v1.0.0), then extract the update into that folder alongside its existing **GoNuts.exe**, replacing the files when prompted. Open **GoNuts.exe**. The first round defaults to borderless fullscreen and uses a pixelated render with color-graded lighting. Profiles live under %LOCALAPPDATA%\Go Nuts\Branch.
 
-Press **Space** when the beach prompts you to jump. The countdown begins after the squirrel lands and you have control. Move with the park’s regular squirrel controls and walk over an acorn cache to collect it. The mode plants caches around your starting position on supported surfaces. Fresh acorns, walnuts and almonds carried in your inventory count toward the quota. Nuts in chests and nuts you held when the round began do not count. Dropping or eating nuts lowers your total until you win.
+1. **Host a branch**, then copy the private invite link. Friends paste it into **Join a branch**. A room works with one to eight players. For internet play, the host must be reachable on TCP 47821, for example through a forwarded port or a shared private network. A host can set the advertised address with --advertise and the listening port with --port.
+2. When everyone is ready, the host opens map selection and picks the fallback map. Everyone can vote. The lottery draws one squirrel who voted and uses their choice. The timer starts after the players finish loading.
+3. Collect nuts and press **E** or **X** on an Xbox-style controller near the entrance to return. Only the nuts from squirrels that make it back count toward the team quota.
+4. Sprint with **Shift** or **L3**. Sprinting and swimming drain stamina. A squirrel that runs out while swimming washes ashore and can be revived by a teammate using **E** or **X** nearby. If nobody can revive the team, the remaining nuts are lost.
+5. Once frozen or returned, use the arrows or controller bumpers to switch between surviving squirrels. Move the spectator camera with **WASD** and the mouse, or with the sticks.
+6. Turn on **Mic** in the lobby to use proximity voice during the round. Enable **Push to talk** to transmit only while holding **V**. Voice fades with distance and uses the Windows default input and output devices.
 
-The HUD shows the countdown and your current haul. Snow and wind build as winter approaches. **F7** starts another round after a win or loss. A replay plants a new set of caches around the squirrel. Close the game window to exit. Go Nuts keeps its profile in `%LOCALAPPDATA%\Go Nuts\Winter Run`.
+To change the room length and quota, launch from PowerShell.
 
-To change the quota or round length, launch the game from PowerShell with your preferred settings.
+    .\GoNuts.exe --seconds 240 --quota 18
 
-```powershell
-.\GoNuts.exe --seconds 240 --quota 18
-```
+## Steam and Epic
+
+The **steam** and **epic** branches select the corresponding account provider. Both editions can join the same room via a private link. Account sign-in and native friend invitations require their respective Go Nuts registrations.
+
+- Steam uses the running Steam client. For developer builds, use the assigned Go Nuts AppID in GO_NUTS_STEAM_APP_ID.
+- Epic uses Epic Account Services and EOS Connect. Provide the Windows x64 EOS native library and C# bindings at build time. The account companion reads GO_NUTS_EPIC_PRODUCT_ID, GO_NUTS_EPIC_SANDBOX_ID, GO_NUTS_EPIC_DEPLOYMENT_ID, GO_NUTS_EPIC_CLIENT_ID and GO_NUTS_EPIC_CLIENT_SECRET from its environment. The Epic launcher can pass an exchange code at startup. Keep environment files and account credentials out of the repository. Provision friends access and Custom Invites for the deployment.
 
 ## Build from source
 
-The new code comprises the Lua game mode in `mod/Scripts`, the Windows launcher in `launcher`, and the transparent weather HUD in `ui`. The squirrel, level, physics, animations, inventory and pickup actors run in the shipped Unreal Engine 5.4.4 game. The Windows build targets Squirreled Away Steam build **19413991**.
+Use Windows x64, .NET Framework 4.8, Squirreled Away Steam build **19413991**, and the official **UE4SS_v4.0.0.zip**. Use an output directory outside the source checkout. The launcher, room service, branch menu, weather HUD and Lua game-mode scripts ship together. The full local build stages the compatible Unreal runtime from the installation and verifies every archived file. [UE4SS v4.0.0](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0)
 
-Use Windows x64, .NET Framework 4.8, the matching installed game and the official **UE4SS_v4.0.0.zip**. From the root of this repository, run the packaging script with an empty output directory outside the source tree. It builds the launcher and HUD, copies the required runtime files, and verifies every entry in the resulting ZIP. [UE4SS release](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0)
+    .\packaging\Build-Windows.ps1 -GameDirectory 'C:\Path\To\Squirreled Away' -UE4SSZip 'C:\Path\To\UE4SS_v4.0.0.zip' -OutputDirectory 'C:\Path\To\GoNuts-build'
 
-```powershell
-.\packaging\Build-Windows.ps1 `
-  -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Squirreled Away' `
-  -UE4SSZip "$env:USERPROFILE\Downloads\UE4SS_v4.0.0.zip" `
-  -OutputDirectory "$env:USERPROFILE\Downloads\GoNuts-build"
-```
+Choose the branch for the desired provider or specify -Channel explicitly. For Epic, pass -EosSdkDirectory with Epic.OnlineServices.dll and EOSSDK-Win64-Shipping.dll. Add -UpdateOnly to build a smaller ZIP containing the Go Nuts update for an existing v1 folder.
 
-The release includes original third-party runtime and content notices. [Included software and credits](THIRD-PARTY-NOTICES.md)
+[Third-party notices](THIRD-PARTY-NOTICES.md)

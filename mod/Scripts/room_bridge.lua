@@ -1,0 +1,58 @@
+local B = {}
+local dir = os.getenv("GO_NUTS_SESSION")
+local sequence, prefix = 0, tostring(os.time())
+B.enabled = dir and dir ~= ""
+
+local function lines(name)
+    if not B.enabled then return end
+    return io.open(dir .. "/" .. name, "rb")
+end
+local function fields(line)
+    local out = {}
+    for value in (line:gsub("\r$","") .. "\t"):gmatch("([^\t]*)\t") do out[#out+1] = value end
+    return out
+end
+local function write(name, data, replace)
+    local path = dir .. "/" .. name
+    local f = io.open(path .. ".tmp","wb")
+    if not f then return false end
+    f:write(data, "\n"); f:close()
+    if replace then os.remove(path) end
+    return os.rename(path .. ".tmp", path) ~= nil
+end
+
+function B.read()
+    local file = lines("world.tsv")
+    if not file then return end
+    local r = {players={}, claimed={}, caches={}}
+    for line in file:lines() do
+        local t = fields(line)
+        if t[1] == "room" then
+            r.phase, r.map, r.left, r.quota = t[2], tonumber(t[3]), tonumber(t[4]), tonumber(t[5])
+            r.id, r.host, r.round = tonumber(t[6]), tonumber(t[7]), tonumber(t[10])
+        elseif t[1] == "p" and tonumber(t[2]) then
+            r.players[tonumber(t[2])] = {id=tonumber(t[2]),name=t[3],status=t[4],X=tonumber(t[5]),Y=tonumber(t[6]),
+                Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11]}
+        elseif t[1] == "nut" then r.claimed[t[2]] = tonumber(t[3])
+        elseif t[1] == "cache" then r.caches[t[2]]={X=tonumber(t[3]),Y=tonumber(t[4]),Z=tonumber(t[5])} end
+    end
+    file:close()
+    if r.phase and r.round and r.left and r.id and r.host and r.map then return r end
+end
+function B.target()
+    local f=lines("spectate.tsv")
+    if not f then return 0 end
+    local t=fields(f:read("*l") or "")
+    f:close()
+    return tonumber(t[2]) or 0
+end
+function B.command(action,...)
+    sequence=sequence+1
+    local args={action,...}
+    return write(("game-%s-%09d.cmd"):format(prefix,sequence),table.concat(args,"\t"),false)
+end
+function B.pose(p,yaw,nuts,stamina,action)
+    sequence=sequence+1
+    return write("pawn.tsv",("%d\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%.1f\t%s"):format(sequence,p.X,p.Y,p.Z,yaw,nuts,stamina,action),true)
+end
+return B
