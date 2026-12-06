@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -15,6 +17,10 @@ namespace GoNuts.Branch {
         internal Action<string,string[]> Command; internal Action<string> Signal; internal Action Exit;
         internal double Time,Age; internal string Trouble="";
         internal bool Preview; private bool controllerAction;
+        internal bool NativeScene;
+        internal string BoardLayout { get { return boards.ToString(); } }
+        private readonly StringBuilder boards=new StringBuilder();
+        private bool captureBoards;
         private readonly DrawingImage background=Art.Background();
         private readonly List<Choice> choices=new List<Choice>();
         private readonly Dictionary<string,double> arrivals=new Dictionary<string,double>();
@@ -82,11 +88,19 @@ namespace GoNuts.Branch {
         }
         private void Button(DrawingContext d,double x,double y,double w,double h,string text,string id,Action action,bool primary=false,bool active=true) {
             var r=new Rect(x,y,w,h);bool hover=Hit(r,id,action,active);
+            if(captureBoards) {
+                RecordBoard(id,x,y,w,h,text,hover||primary&&active);
+                if(NativeScene)return;
+            }
             if(!active)d.PushOpacity(.65);
             Art.Board(d,r,hover||primary,!primary);
             if(hover){Art.Line(d,Art.Honey,3,x+10,y+h-5,x+w-10,y+h-5);}
             Art.Txt(d,text,x+w/2,y+(h-24)/2-1,h>52?21:16,active?Art.Cream:Art.Light,false,w-20,true);
             if(!active)d.Pop();
+        }
+        private void RecordBoard(string id,double x,double y,double w,double h,string label,bool highlighted) {
+            boards.AppendFormat(CultureInfo.InvariantCulture,"{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\n",
+                id,x,y,w,h,highlighted?1:0,Session.Clean(label,60));
         }
         internal void SetRoom(Room next,double now) {
             if(next.phase!=phase){
@@ -110,17 +124,20 @@ namespace GoNuts.Branch {
             pending=modal=="join"?"Joining the branch…":"Opening the branch…";pendingAt=Time;modal="";keyboard="";focus="";
         }
         protected override void OnRender(DrawingContext d) {
-            choices.Clear();d.DrawRectangle(Art.B("#243D37"),null,new Rect(RenderSize));
+            choices.Clear();boards.Clear();
+            d.DrawRectangle(Art.B(NativeScene?"#01000000":"#243D37"),null,new Rect(RenderSize));
             screenScale=Math.Min(ActualWidth/1280,ActualHeight/720);if(screenScale<=0)return;
             left=(ActualWidth-1280*screenScale)/2;top=(ActualHeight-720*screenScale)/2;
             d.PushTransform(new TranslateTransform(left,top));d.PushTransform(new ScaleTransform(screenScale,screenScale));d.PushClip(new RectangleGeometry(new Rect(0,0,1280,720)));
             string p=Room.phase??"title";bool board=p=="choose"||p=="vote"||p=="lottery";
             if(p=="loading"||p=="intro"){Load(d,p);}
             else {
-                d.DrawImage(background,new Rect(-2,-2,1284,724));
+                if(!NativeScene)d.DrawImage(background,new Rect(-2,-2,1284,724));
                 if(p=="post"){Results(d);}else if(board){MapBoard(d);}else{
-                    Art.Bough(d);DrawTitleSign(d,p=="title");BranchSquirrels(d,p=="title");
+                    if(!NativeScene){Art.Bough(d);DrawTitleSign(d,p=="title");BranchSquirrels(d,p=="title");}
+                    captureBoards=true;
                     if(p=="title")Title(d);else Lobby(d);
+                    captureBoards=false;
                 }
             }
             if(modal!="")Modal(d);
@@ -162,7 +179,7 @@ namespace GoNuts.Branch {
             }
         }
         private void Title(DrawingContext d){
-            Art.Txt(d,"Play",154,509,28,Art.Cream,true);
+            if(!NativeScene)Art.Txt(d,"Play",154,509,28,Art.Cream,true);
             Button(d,148,551,194,55,"Host a branch","host",()=>Prompt("host"),true);
             Button(d,359,551,183,55,"Join a branch","join",()=>Prompt("join"));
             Button(d,557,551,99,55,"Quit","quit",()=>{modal="quit";focus="cancel";});
@@ -174,8 +191,11 @@ namespace GoNuts.Branch {
         }
         private void Lobby(DrawingContext d){
             Squirrel me=Room.Local();int ready=Room.players.FindAll(q=>q.ready).Count;
-            Art.Txt(d,"On the branch",112,533,32,Art.Cream,true);
-            Art.Txt(d,String.Format("{0} / 8 players   ·   {1} ready",Room.players.Count,ready),115,578,19,Art.Light);
+            if(!NativeScene){
+                Art.Txt(d,"On the branch",112,533,32,Art.Cream,true);
+                Art.Txt(d,String.Format("{0} / 8 players   ·   {1} ready",Room.players.Count,ready),115,578,19,Art.Light);
+            }
+            RecordBoard("roster",112,546,319,55,Room.players.Count+" / 8 players   |   "+ready+" ready",false);
             Button(d,480,546,158,55,me!=null&&me.ready?"Unready":"Ready","ready",()=>Send("ready",me!=null&&me.ready?"0":"1"),true,me!=null);
             Button(d,650,546,161,55,"Invite friends","friends",()=>{Signal("platform-invite");if(!Platform.signedIn && !String.IsNullOrEmpty(Room.invite))Copy(Room.invite);else Flash("Opening friends");});
             Button(d,823,546,143,55,"Copy invite","copy",()=>Copy(Room.invite),false,!String.IsNullOrEmpty(Room.invite));

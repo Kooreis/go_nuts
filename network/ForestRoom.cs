@@ -77,9 +77,20 @@ namespace GoNuts.Rooms {
         void ReadPose(){
             if(client==null||!(view.phase=="loading"||view.phase=="playing"))return;
             try{
-                string s=File.ReadAllText(Path.Combine(dir,"pawn.tsv")).TrimEnd('\r','\n');
+                string s=ReadPawn(Path.Combine(dir,"pawn.tsv"));
+                if(s==null)return;
                 if(s.Length>0&&s.Length<400&&s!=lastPose){client.Command("pose\t"+s);lastPose=s;}
             }catch(IOException){}
+        }
+        internal static string ReadPawn(string path) {
+            try {
+                // Lua replaces this file while the engine is running. Windows can report
+                // a file pending deletion as ACCESS_DENIED until its last handle closes.
+                using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                using(var reader=new StreamReader(file))
+                    return reader.ReadToEnd().TrimEnd('\r','\n');
+            }catch(IOException){return null;}
+            catch(UnauthorizedAccessException){return null;}
         }
         void Drain(string prefix){
             string[] files=Directory.GetFiles(dir,prefix+"*.cmd");

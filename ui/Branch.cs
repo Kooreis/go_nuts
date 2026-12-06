@@ -97,11 +97,17 @@ namespace GoNuts.Branch {
         private int gameId;private IntPtr game;private string phase="";private DateTime loadingStartedUtc;
         private double freezeRevealUntil;
         private bool wasWinter;
+        private string displayedBoards;
+        private bool hasNativeScene;
+        private IntPtr hwnd;
+        private Win.Rect lastViewport;
         private int round=-1;private bool showedGame,shutting;private double revealedAt;
         internal BranchWindow(string dir,int parentId) {
             link=new Session(dir);parent=parentId;
             WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;WindowState=WindowState.Maximized;Title="Go Nuts";
-            Background=Art.B("#243D37");Content=view;status=new StatusWindow(delta=>Command("spectate",new[]{delta.ToString()}));
+            AllowsTransparency=true;Background=Brushes.Transparent;Content=view;
+            SourceInitialized+=delegate{hwnd=new WindowInteropHelper(this).Handle;};
+            status=new StatusWindow(delta=>Command("spectate",new[]{delta.ToString()}));
             view.Command=Command;view.Signal=delegate(string n){try{link.Signal(n);}catch(IOException ex){view.Trouble=ex.Message;}};
             view.Exit=Stop;
             Closed+=delegate{if(!shutting){try{link.Send("quit");}catch(IOException){}Stop();}};
@@ -110,6 +116,28 @@ namespace GoNuts.Branch {
         }
         private void Stop(){if(shutting)return;shutting=true;timer.Stop();status.Close();Application.Current.Shutdown();}
         private void Command(string op,string[] args){try{link.Send(op,args);}catch(IOException ex){view.Trouble=ex.Message;}catch(UnauthorizedAccessException ex){view.Trouble=ex.Message;}}
+        private void PublishBoards(string layout) {
+            if(layout==displayedBoards)return;
+            string file=Path.Combine(link.Dir,"branch-boards.tsv");
+            try {
+                File.WriteAllText(file+".tmp",layout,new System.Text.UTF8Encoding(false));
+                if(File.Exists(file))File.Replace(file+".tmp",file,null);
+                else File.Move(file+".tmp",file);
+                displayedBoards=layout;
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        private bool MatchViewport(IntPtr target) {
+            Win.Rect viewport; var origin=new Win.Pt();
+            if(hwnd==IntPtr.Zero||!Win.IsWindowVisible(target)||Win.IsIconic(target)||
+                !Win.GetClientRect(target,out viewport)||!Win.ClientToScreen(target,ref origin)||viewport.R<=0||viewport.B<=0)return false;
+            if(!view.NativeScene||origin.X!=lastViewport.L||origin.Y!=lastViewport.T||
+                viewport.R!=lastViewport.R||viewport.B!=lastViewport.B) {
+                WindowState=WindowState.Normal;
+                Win.SetWindowPos(hwnd,IntPtr.Zero,origin.X,origin.Y,viewport.R,viewport.B,0x10|0x4);
+                viewport.L=origin.X;viewport.T=origin.Y;lastViewport=viewport;
+            }
+            return true;
+        }
         private void Tick() {
             double now=watch.Elapsed.TotalSeconds;link.Poll(now);Room r=link.Room;
             if(parent>0 && now-lastParent>1){lastParent=now;try{using(var p=Process.GetProcessById(parent)){if(p.HasExited){Stop();return;}}}catch(ArgumentException){Stop();return;}}
@@ -129,20 +157,34 @@ namespace GoNuts.Branch {
                 lastProbe=now;
                 try{if(link.HasGame){using(var p=Process.GetProcessById(link.GamePid)){game=p.MainWindowHandle;gameId=p.Id;}}else{game=IntPtr.Zero;gameId=0;}}
                 catch(ArgumentException){game=IntPtr.Zero;}catch(InvalidOperationException){game=IntPtr.Zero;}
+                hasNativeScene=game!=IntPtr.Zero && File.Exists(Path.Combine(link.Dir,"branch-live.tsv"));
             }
+            bool native=hasNativeScene&&(r.phase=="title"||r.phase=="lobby")&&MatchViewport(game);
+            uint front;
+            Win.GetWindowThreadProcessId(Win.GetForegroundWindow(),out front);
+            if(native && !view.NativeScene && front==(uint)gameId) { Show(); Activate(); view.Focus(); }
+            Topmost=native&&(IsActive||front==(uint)gameId);
+            if(native && front==(uint)gameId && !IsActive){Activate();view.Focus();}
+            if(!native && view.NativeScene) WindowState=WindowState.Maximized;
+            view.NativeScene=native;
             view.Platform=link.Platform;view.SetRoom(r,now);view.Time=now;view.Age=r.phaseAge>0?r.phaseAge:now-link.LastChange;
             view.Trouble=link.Trouble;
             if(r.phase=="loading" && game!=IntPtr.Zero && !showedGame){
                 string pawn=Path.Combine(link.Dir,"pawn.tsv");
-                if(File.Exists(pawn) && File.GetLastWriteTimeUtc(pawn)>=loadingStartedUtc) {
-                    try{string[] record=File.ReadAllText(pawn).Trim().Split('\t');double x,y,z;
-                        if(record.Length>=4 && Double.TryParse(record[1],NumberStyles.Float,CultureInfo.InvariantCulture,out x) &&
-                           Double.TryParse(record[2],NumberStyles.Float,CultureInfo.InvariantCulture,out y) &&
-                           Double.TryParse(record[3],NumberStyles.Float,CultureInfo.InvariantCulture,out z) && (x!=0||y!=0||z!=0)){
-                            showedGame=true;revealedAt=now;
+                try {
+                    if(File.GetLastWriteTimeUtc(pawn)>=loadingStartedUtc) {
+                        using(var stream=new FileStream(pawn,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                        using(var reader=new StreamReader(stream)) {
+                            string[] record=reader.ReadToEnd().Trim().Split('\t');
+                            double x,y,z;
+                            if(record.Length>=4 && Double.TryParse(record[1],NumberStyles.Float,CultureInfo.InvariantCulture,out x) &&
+                               Double.TryParse(record[2],NumberStyles.Float,CultureInfo.InvariantCulture,out y) &&
+                               Double.TryParse(record[3],NumberStyles.Float,CultureInfo.InvariantCulture,out z) && (x!=0||y!=0||z!=0)){
+                                showedGame=true;revealedAt=now;
+                            }
                         }
-                    } catch(IOException){}
-                }
+                    }
+                } catch(IOException){} catch(UnauthorizedAccessException){}
             }
             if(r.phase=="playing" && game!=IntPtr.Zero && !showedGame){showedGame=true;revealedAt=now;}
             bool park=(r.phase=="playing" || r.phase=="loading" || (r.phase=="post" && now<freezeRevealUntil)) && showedGame && game!=IntPtr.Zero;
@@ -157,6 +199,7 @@ namespace GoNuts.Branch {
                 // Show a loading runner, including the brief process-start gap.
                 if(r.phase=="playing" && game==IntPtr.Zero){var wait=new Room{phase="loading",map=r.map,players=r.players};view.SetRoom(wait,now);}
                 if(IsActive)pad.Poll(view,now);
+                PublishBoards(r.phase=="title"||r.phase=="lobby"?view.BoardLayout:"");
                 view.InvalidateVisual();
             }
         }
