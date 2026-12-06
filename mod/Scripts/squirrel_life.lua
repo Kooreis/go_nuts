@@ -238,6 +238,11 @@ function L.update(s,room,world,pc,pawn,now,dt)
     end
     local interact=key(pc,"E") or key(pc,"Gamepad_FaceButton_Left")
     local atEntrance=dist(pos,s.entry)<=240^2
+    local finish=key(pc,"G") or key(pc,"Gamepad_FaceButton_Top")
+    if atEntrance and ((finish and not s.hadFinish) or edge(pc,"G") or edge(pc,"Gamepad_FaceButton_Top")) then
+        cmd(s,"return")
+    end
+    s.hadFinish=finish
     local buffered=observedInteract==pawn:GetAddress()
     if buffered then observedInteract=nil end
     local tapped=(interact and not s.hadInteract) or edge(pc,"E") or edge(pc,"Gamepad_FaceButton_Left") or (buffered and not s.hadInteract)
@@ -250,7 +255,7 @@ function L.update(s,room,world,pc,pawn,now,dt)
             end
         end
         if near then cmd(s,"revive",near)
-        elseif atEntrance then cmd(s,(me.mouth or 0)>0 and "stash" or "return") end
+        elseif atEntrance and (me.mouth or 0)>0 then cmd(s,"stash") end
     end
     s.hadInteract=interact
     local action=swim and "swim" or pawn.IsClimbing and "climb" or not pawn.OnGround and "jump" or run and "run" or moving and "walk" or "idle"
