@@ -3,6 +3,7 @@ local B=require("room_bridge")
 local Field=require("park_field")
 local Life=require("squirrel_life")
 local Look=require("park_look")
+local Branch=require("branch_scene")
 local maps={"/Game/Maps/Mainlevel3","/Game/Maps/Mainlevel_Creative","/Game/Maps/Island_Creative","/Game/Maps/Flatworld_Creative"}
 local function bounded(key,default,min,max)
     return math.max(min,math.min(max,math.floor(tonumber(os.getenv(key)) or default)))
@@ -79,6 +80,7 @@ local function tick()
     Look.update(world,pc,pawn)
     local room=B.enabled and B.read() or (not B.enabled and solo)
     if not room then return end
+    if B.enabled and Branch.update(world,pc,room,U.GetGameplayStatics():GetRealTimeSeconds(world)) then return end
     local phase=room.phase
     if phase~="loading" and phase~="playing" and phase~="post" then return end
     if B.enabled and phase=="playing" then

@@ -89,15 +89,6 @@ internal static class GoNuts
         File.WriteAllText(tmp+".tmp","join\t"+name+"\t"+invite,Utf8);
         File.Move(tmp+".tmp",tmp+".cmd");
     }
-    static string Phase(string session) {
-        try {
-            using(var reader=new StreamReader(new FileStream(Path.Combine(session,"world.tsv"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))) {
-                string first=reader.ReadLine();
-                if(first!=null){string[] a=first.Split('\t');if(a.Length>=2 && a[0]=="room")return a[1];}
-            }
-        } catch(IOException) {}
-        return "";
-    }
     [STAThread] static int Main(string[] args) {
         Options o=null;
         try {
@@ -137,25 +128,18 @@ internal static class GoNuts
                 new Dictionary<string,string>{{"GO_NUTS_EPIC_EXCHANGE",o.exchange}},true);
             branch=Start(@"ui\Branch.exe",common,null,false);
             if(o.invite!=null)JoinInvite(session,o.invite);
+            string settings=Path.Combine(o.profile,@"Saved\Config\Windows\GameUserSettings.ini");
+            bool first=!File.Exists(settings);
+            if(first) {
+                Directory.CreateDirectory(Path.GetDirectoryName(settings));
+                File.WriteAllText(settings,"[/Script/SquirrelGame.SquirrelGameUserSettings]\r\nVersion=5\r\nFullscreenMode=1\r\nLastConfirmedFullscreenMode=1\r\nPreferredFullscreenMode=1\r\n",Utf8);
+            }
+            player=Start(game,new[]{"-nosteam","-UserDir="+o.profile},new Dictionary<string,string>{
+                {"GO_NUTS_SESSION",session},{"GO_NUTS_PIXEL_SCALE",o.scale.ToString()},{"GO_NUTS_BORDERLESS",first?"1":"0"}},false);
+            File.WriteAllText(Path.Combine(session,"game.pid"),player.Id.ToString(),Utf8);
+            hud=Start(@"ui\WinterHud.exe",new[]{"--pid",player.Id.ToString(),"--session",session},null,false);
             while(!room.HasExited && !branch.HasExited) {
-                string phase=Phase(session);
-                if(phase=="lobby" || phase=="title") {
-                    if(player!=null) {
-                        Stop(ref hud); Stop(ref player);
-                        Discard(Path.Combine(session,"game.pid")); Discard(Path.Combine(session,"pawn.tsv"));
-                    }
-                } else if(player==null && (phase=="loading" || phase=="playing")) {
-                    string settings=Path.Combine(o.profile,@"Saved\Config\Windows\GameUserSettings.ini");
-                    bool first=!File.Exists(settings);
-                    if(first) {
-                        Directory.CreateDirectory(Path.GetDirectoryName(settings));
-                        File.WriteAllText(settings,"[/Script/SquirrelGame.SquirrelGameUserSettings]\r\nVersion=5\r\nFullscreenMode=1\r\nLastConfirmedFullscreenMode=1\r\nPreferredFullscreenMode=1\r\n",Utf8);
-                    }
-                    player=Start(game,new[]{"-nosteam","-UserDir="+o.profile},new Dictionary<string,string>{
-                        {"GO_NUTS_SESSION",session},{"GO_NUTS_PIXEL_SCALE",o.scale.ToString()},{"GO_NUTS_BORDERLESS",first?"1":"0"}},false);
-                    File.WriteAllText(Path.Combine(session,"game.pid"),player.Id.ToString(),Utf8);
-                    hud=Start(@"ui\WinterHud.exe",new[]{"--pid",player.Id.ToString(),"--session",session},null,false);
-                } else if(player!=null && player.HasExited && phase!="post") return player.ExitCode;
+                if(player.HasExited) return player.ExitCode;
                 Thread.Sleep(100);
             }
             if(room.HasExited && room.ExitCode!=0) {

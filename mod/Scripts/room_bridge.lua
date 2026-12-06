@@ -32,7 +32,7 @@ function B.read()
             r.id, r.host, r.round = tonumber(t[6]), tonumber(t[7]), tonumber(t[10])
         elseif t[1] == "p" and tonumber(t[2]) then
             r.players[tonumber(t[2])] = {id=tonumber(t[2]),name=t[3],status=t[4],X=tonumber(t[5]),Y=tonumber(t[6]),
-                Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11]}
+                Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11],ready=t[12]=="1"}
         elseif t[1] == "nut" then r.claimed[t[2]] = tonumber(t[3])
         elseif t[1] == "cache" then r.caches[t[2]]={X=tonumber(t[3]),Y=tonumber(t[4]),Z=tonumber(t[5])} end
     end
@@ -54,5 +54,19 @@ end
 function B.pose(p,yaw,nuts,stamina,action)
     sequence=sequence+1
     return write("pawn.tsv",("%d\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%.1f\t%s"):format(sequence,p.X,p.Y,p.Z,yaw,nuts,stamina,action),true)
+end
+function B.signal(name,value) return write(name,value,true) end
+function B.discard(name) if B.enabled then os.remove(dir.."/"..name) end end
+function B.branchBoards()
+    local file=lines("branch-boards.tsv")
+    local boards={}
+    if not file then return boards end
+    for line in file:lines() do
+        local t=fields(line)
+        local x,y,w,h=tonumber(t[2]),tonumber(t[3]),tonumber(t[4]),tonumber(t[5])
+        if x and y and w and h and t[7] then boards[#boards+1]={t[1],x,y,w,h,t[6]=="1",t[7]} end
+    end
+    file:close()
+    return boards
 end
 return B

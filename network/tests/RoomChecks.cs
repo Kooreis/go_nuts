@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -120,8 +122,27 @@ namespace GoNuts.Rooms {
             Check(captured>0&&inputError==null,"actual Windows microphone supplies 16 kHz PCM without retaining it");
             Check(rendered>0&&outputError==null,"actual Windows default playback device consumes silent PCM");
         }
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        static extern bool DeleteFile(string filename);
+        static void PoseMailbox(string folder) {
+            string mailbox=Path.Combine(folder,"pose-check-"+Guid.NewGuid().ToString("N")+".tsv");
+            try {
+                File.WriteAllText(mailbox,"1\t10\t20\t30\n");
+                using(var writer=File.Open(mailbox,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete)) {
+                    Check(LocalSession.ReadPawn(mailbox)=="1\t10\t20\t30","pose reader shares an active file");
+                    Check(DeleteFile(mailbox),"Windows put the open mailbox into delete-pending state");
+                    Check(LocalSession.ReadPawn(mailbox)==null,"delete-pending pose is skipped without stopping the room");
+                }
+                File.WriteAllText(mailbox,"2\t11\t21\t31\n");
+                Check(LocalSession.ReadPawn(mailbox)=="2\t11\t21\t31","pose reading resumes with the next write");
+            } finally { File.Delete(mailbox); }
+        }
         internal static int Main(string[] args){
-            try{AudioMath();DirectAuthority();Network();if(args.Contains("--devices"))DeviceCheck();Console.WriteLine("TOTAL "+checks+" passed");return 0;}
+            try{
+                if(args.Length==2&&args[0]=="--pose-mailbox")PoseMailbox(args[1]);
+                else { AudioMath();DirectAuthority();Network();if(args.Contains("--devices"))DeviceCheck(); }
+                Console.WriteLine("TOTAL "+checks+" passed");return 0;
+            }
             catch(Exception err){Console.Error.WriteLine(err);return 1;}
         }
     }
