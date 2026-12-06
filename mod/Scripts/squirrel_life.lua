@@ -8,6 +8,16 @@ local function rot(yaw,pitch,roll) return {Yaw=yaw,Pitch=pitch or 0,Roll=roll or
 local function move(a,p,r) a:K2_SetActorLocationAndRotation(point(p),r,false,{},true) end
 local function key(pc,k) return pc:IsInputKeyDown({KeyName=FName(k)}) end
 local function edge(pc,k) return pc:WasInputKeyJustPressed({KeyName=FName(k)}) end
+local observedInteract,hookedInteract
+local function watchInteract()
+    if hookedInteract then return end
+    hookedInteract=true
+    -- Buffer the game's own action so a tap between Lua ticks remains visible.
+    pcall(RegisterHook,"/Script/SquirrelGame.SquirrelPlayer:Interact",function(context)
+        local pawn=context:get()
+        if live(pawn) then observedInteract=pawn:GetAddress() end
+    end)
+end
 local meshClass="/Script/Engine.SkeletalMeshComponent"
 local animRoot="/Game/Art/3D/Characters/Squirrel/Animations/Frankensquirrel_Root_"
 local clips={idle="Idle2",walk="Running",run="Running",swim="Swimming",climb="Climbing2",jump="JumpingIdle",down="Falling"}
@@ -169,6 +179,8 @@ local function spectator(s,world,pc,pawn,room,dt,bridge)
     if edge(pc,"Gamepad_RightShoulder") or edge(pc,"Right") then cmd(s,"spectate",1) end
 end
 function L.new(bridge,pos)
+    watchInteract()
+    observedInteract=nil
     return {bridge=bridge,entry=point(pos),dry=point(pos),stamina=100,peers={},status="alive",soloStatus="alive",carry={}}
 end
 function L.update(s,room,world,pc,pawn,now,dt)
@@ -226,7 +238,11 @@ function L.update(s,room,world,pc,pawn,now,dt)
     end
     local interact=key(pc,"E") or key(pc,"Gamepad_FaceButton_Left")
     local atEntrance=dist(pos,s.entry)<=240^2
-    if (interact and not s.hadInteract) or edge(pc,"E") or edge(pc,"Gamepad_FaceButton_Left") then
+    local buffered=observedInteract==pawn:GetAddress()
+    if buffered then observedInteract=nil end
+    local tapped=(interact and not s.hadInteract) or edge(pc,"E") or edge(pc,"Gamepad_FaceButton_Left") or (buffered and not s.hadInteract)
+    if tapped and now-(s.lastInteract or -1)>.25 then
+        s.lastInteract=now
         local near,nearest=nil,165^2
         for id,v in pairs(room.players) do
             if id~=room.id and v.status=="downed" and v.action=="down" and v.X then
