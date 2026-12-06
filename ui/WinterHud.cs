@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,6 +13,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using GoNuts.Progression;
 
 namespace GoNuts {
     internal sealed class RunState {
@@ -19,6 +21,8 @@ namespace GoNuts {
         internal int Remaining, Duration, Held, Quota;
         internal double Received;
         internal bool RoomMode;
+        internal int Mouth,Capacity=1,MouthValue;
+        internal bool AtEntrance,CanStash;
         private static readonly Regex Message = new Regex(
             @"\[GoNuts\]\s+state\s+(waiting|playing|won|lost)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -50,6 +54,9 @@ namespace GoNuts {
         private readonly string path;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         internal RoomWeather(string session) { path=Path.Combine(session,"companion.json"); }
+        private static int Number(Dictionary<string,object> data,string key) {
+            object x; return data.TryGetValue(key,out x)&&x is int?(int)x:0;
+        }
         internal void Poll(RunState state, double now) {
             try {
                 using (var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
@@ -63,9 +70,21 @@ namespace GoNuts {
                     if (remaining!=state.Remaining || state.Received==0) state.Received=now;
                     state.Remaining=remaining;
                     state.Held=0;
+                    state.AtEntrance=state.CanStash=false;
                     foreach (object entry in (System.Collections.IEnumerable)room["players"]) {
                         var member=(Dictionary<string,object>)entry;
-                        if (Object.Equals(member["id"],room["localId"])) state.Held=(int)member["nuts"];
+                        string status=(string)member["status"];
+                        if(status!="gone"&&status!="frozen")state.Held+=Number(member,"stash");
+                        if(!Object.Equals(member["id"],room["localId"]))continue;
+                        state.Mouth=Number(member,"mouth");
+                        state.MouthValue=Number(member,"mouthValue");
+                        state.AtEntrance=member.ContainsKey("atEntrance")&&Object.Equals(member["atEntrance"],true)&&status=="alive";
+                        state.CanStash=status=="alive";
+                        object raw;
+                        if(member.TryGetValue("skills",out raw)&&raw is System.Collections.IEnumerable) {
+                            int[] ranks=((System.Collections.IEnumerable)raw).Cast<object>().OfType<int>().ToArray();
+                            if(ranks.Length==Skills.Tree.Length)state.Capacity=Skills.Capacity(ranks);
+                        }
                     }
                 }
             } catch (IOException) { }
@@ -179,7 +198,7 @@ namespace GoNuts {
             double winter = State.Winter(Time);
             if (winter > 0.001) Atmosphere(dc, w, h, uiScale, winter);
             double cardWidth = State.Phase == "playing" ? 326 : 292;
-            double cardHeight = State.Phase == "playing" ? 87 : 74;
+            double cardHeight = State.Phase == "playing" ? (State.RoomMode?125:87) : 74;
             double margin = 22 * uiScale;
             dc.PushTransform(new TranslateTransform(w - margin - cardWidth*uiScale, margin));
             dc.PushTransform(new ScaleTransform(uiScale,uiScale));
@@ -252,12 +271,18 @@ namespace GoNuts {
                 Text(dc,left>0?"Winter in":"Winter is here",BodyFont,12,Muted,75,10);
                 Text(dc,time,NumberFont,29,Parchment,73,24);
                 dc.DrawLine(Stitch,new Point(188,17),new Point(188,56));
-                Text(dc,"Nuts gathered",BodyFont,12,Muted,204,10);
+                Text(dc,State.RoomMode?"Team stash value":"Nuts gathered",BodyFont,12,Muted,204,10);
                 Text(dc,nuts,NumberFont,nuts.Length>9 ? 18 : 24,Honey,203,28);
                 double bar=w-91;
                 dc.DrawRoundedRectangle(GaugeTrack,null,new Rect(75,66,bar,4),2,2);
                 double fill=Math.Max(0,Math.Min(1,seconds/Math.Max(1,State.Duration)))*bar;
                 if (fill>0.5) dc.DrawRoundedRectangle(seconds<State.Duration*0.2 ? StormBar : Amber,null,new Rect(75,66,fill,4),2,2);
+                if(State.RoomMode&&State.CanStash) {
+                    Text(dc,"Mouth "+State.Mouth+"/"+State.Capacity+"   ·   "+State.MouthValue+" value",BodyFont,15,Honey,75,79);
+                    string hint=State.AtEntrance?(State.Mouth>0?"E / X to stash   ·   Hold to return":"Hold E / X to return"):
+                        (State.Mouth>=State.Capacity?"Mouth full   ·   Stash at the entrance":"Bring each mouthful to the entrance");
+                    Text(dc,hint,BodyFont,12,Muted,75,102);
+                }
             } else {
                 bool waiting = State.Phase=="waiting", won=State.Phase=="won";
                 string title=waiting ? "Go Nuts" : won ? "Stash complete" : "Winter is here";

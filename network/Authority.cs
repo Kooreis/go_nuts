@@ -6,10 +6,13 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using GoNuts.Progression;
 
 namespace GoNuts.Rooms {
     public sealed class Member {
-        public int id, vote=-1, nuts, banked;
+        public int id, vote=-1, nuts, banked, mouth, mouthValue, stash, lifetimeValue;
+        public int[] skills=Skills.Empty();
+        public bool mouthGold, atEntrance;
         public string name, status="alive", action="idle";
         public double x,y,z,yaw,stamina=100;
         public bool ready, speaking, loaded;
@@ -17,13 +20,15 @@ namespace GoNuts.Rooms {
     public sealed class Cache {
         public string id;
         public double x,y,z;
-        public int owner;
+        public int owner,value=1;
     }
     public sealed class RoomView {
         public string phase="title", invite="", error="", voice="Listening";
         public int map=-1,remaining,duration,quota,localId,hostId,winnerId,teamBanked,round,spectateId;
         public double phaseAge;
         public bool winter,won,connected,micMuted=true,pushToTalk;
+        public string matchId="";
+        public SquirrelProgress progress=new SquirrelProgress();
         public Member[] players=new Member[0];
         public Cache[] caches=new Cache[0];
     }
@@ -60,6 +65,7 @@ namespace GoNuts.Rooms {
         int host,selected=-1,winner,round;
         double phaseStart,deadline;
         string phase="lobby";
+        string matchId="";
         internal Authority(int duration,int target) {seconds=duration;quota=target;}
         static readonly HashSet<string> actions=new HashSet<string>{"idle","walk","run","jump","climb","swim","down","fall","glide","revive","frozen","sink"};
         void Phase(string s,double now){phase=s;phaseStart=now;}
@@ -97,6 +103,15 @@ namespace GoNuts.Rooms {
                 if(a.Length==0 || !members.TryGetValue(id,out p) || p.status=="gone")return;
                 Entry e=tracking[id]; int map;
                 switch(a[0]) {
+                    case "skills":
+                        if(phase=="lobby"&&!p.ready&&a.Length==Skills.Tree.Length+2){
+                            int value, rank;
+                            if(!Int32.TryParse(a[1],out value))break;
+                            var ranks=Skills.Empty();
+                            for(int i=0;i<ranks.Length;i++)ranks[i]=Int32.TryParse(a[i+2],out rank)?rank:-1;
+                            if(Skills.Valid(value,ranks)){p.lifetimeValue=value;p.skills=ranks;}
+                        }
+                        break;
                     case "ready":
                         if(phase=="lobby"&&a.Length==2){
                             p.ready=a[1]=="1";
@@ -130,13 +145,17 @@ namespace GoNuts.Rooms {
                         }break;
                     case "seed":
                         if(id==host&&(phase=="loading"||phase=="playing")&&a.Length==5&&Values.Key.IsMatch(a[1])&&caches.Count<1024&&!caches.ContainsKey(a[1])){
-                            caches[a[1]]=new Cache{id=a[1],x=Values.Coordinate(a[2]),y=Values.Coordinate(a[3]),z=Values.Coordinate(a[4])};
+                            bool gold=a[1].StartsWith("gold_",StringComparison.Ordinal);
+                            if(!gold||caches.Values.Count(c=>c.value==10)<8)
+                                caches[a[1]]=new Cache{id=a[1],x=Values.Coordinate(a[2]),y=Values.Coordinate(a[3]),z=Values.Coordinate(a[4]),value=gold?10:1};
                         }break;
                     case "pickup": case "forage":
                         Cache cache;
                         if(phase=="playing" && now<deadline && p.status=="alive" && e.hasPose && a.Length==2 && caches.TryGetValue(a[1],out cache)&&
-                            cache.owner==0 && Values.Distance2(p.x,p.y,p.z,cache.x,cache.y,cache.z)<=180*180){
-                            cache.owner=id;p.nuts++;
+                            p.mouth<Skills.Capacity(p.skills)&&cache.owner==0 &&
+                            Values.Distance2(p.x,p.y,p.z,cache.x,cache.y,cache.z)<=180*180){
+                            cache.owner=id;p.nuts+=cache.value;p.mouth++;p.mouthValue+=cache.value;
+                            p.mouthGold=p.mouthGold||cache.value==10;
                         }break;
                     case "down":
                         if(phase=="playing"&&p.status=="alive"){p.status="downed";p.action="sink";}
@@ -148,9 +167,10 @@ namespace GoNuts.Rooms {
                             Values.Distance2(p.x,p.y,p.z,other.x,other.y,other.z)<=185*185){
                             other.status="alive";other.stamina=45;other.action="idle";
                         }break;
-                    case "return":
-                        if(phase=="playing"&&p.status=="alive"&&e.set&&e.hasPose&&Values.Distance2(p.x,p.y,p.z,e.x,e.y,e.z)<=240*240){
-                            p.status="returned";p.banked=p.nuts;p.action="idle";
+                    case "stash":case "return":
+                        if(phase=="playing"&&p.status=="alive"&&AtEntrance(p,e)){
+                            p.stash+=p.mouthValue;p.mouth=0;p.mouthValue=0;p.mouthGold=false;
+                            if(a[0]=="return"){p.status="returned";p.banked=p.stash;p.action="idle";}
                         }break;
                     case "freeze":
                         if(phase=="playing" && now>=deadline && (p.status=="alive"||p.status=="downed"))p.status="frozen";
@@ -158,12 +178,19 @@ namespace GoNuts.Rooms {
                     case "again":
                         if(id==host&&phase=="post"){
                             foreach(int removed in members.Keys.Where(i=>members[i].status=="gone").ToArray()){members.Remove(removed);tracking.Remove(removed);}
-                            foreach(Member m in members.Values){m.ready=false;m.vote=-1;m.status="alive";m.loaded=false;m.nuts=0;m.banked=0;m.action="idle";tracking[m.id]=new Entry();}
+                            foreach(Member m in members.Values){
+                                m.ready=false;m.vote=-1;m.status="alive";m.loaded=false;
+                                m.nuts=m.banked=m.mouth=m.mouthValue=m.stash=0;m.mouthGold=false;m.action="idle";
+                                tracking[m.id]=new Entry();
+                            }
                             caches.Clear();winner=0;selected=-1;Phase("lobby",now);
                         }break;
                 }
                 Tick(now);
             }
+        }
+        static bool AtEntrance(Member p,Entry e){
+            return e.set&&e.hasPose&&Values.Distance2(p.x,p.y,p.z,e.x,e.y,e.z)<=240*240;
         }
         internal void Tick(double now) {
             lock(Gate) {
@@ -178,7 +205,7 @@ namespace GoNuts.Rooms {
                     }else winner=0;
                     Phase("lottery",now);
                 } else if(phase=="lottery"&&now-phaseStart>=4.5){
-                    round++;Phase("loading",now);
+                    round++;matchId=Guid.NewGuid().ToString("N");Phase("loading",now);
                 } else if(phase=="loading"){
                     if(now-phaseStart>=150)foreach(Member p in members.Values.Where(m=>!m.loaded&&m.status=="alive"))p.status="frozen";
                     if(members.Count>0&&members.Values.All(p=>p.loaded||p.status!="alive")){
@@ -186,7 +213,8 @@ namespace GoNuts.Rooms {
                     }
                 }
                 if(phase=="playing"){
-                    if(now>=deadline+12)foreach(Member p in members.Values.Where(m=>m.status=="alive"||m.status=="downed"))p.status="frozen";
+                    foreach(Member p in members.Values)
+                        if(now>=deadline+12+p.skills[4]*2&&(p.status=="alive"||p.status=="downed"))p.status="frozen";
                     if(!members.Values.Any(p=>p.status=="alive")) {
                         foreach(Member p in members.Values.Where(m=>m.status=="downed"))p.status="frozen";
                         Phase("post",now);
@@ -198,11 +226,13 @@ namespace GoNuts.Rooms {
             lock(Gate){
                 Tick(now);
                 int bank=members.Values.Sum(p=>p.banked);
-                foreach(Member p in members.Values)p.speaking=now-tracking[p.id].voiceAt<0.35;
+                foreach(Member p in members.Values){
+                    p.speaking=now-tracking[p.id].voiceAt<0.35;p.atEntrance=AtEntrance(p,tracking[p.id]);
+                }
                 var view=new RoomView{phase=phase,map=selected,remaining=phase=="playing"?(int)Math.Max(0,Math.Ceiling(deadline-now)):
                         (phase=="post"?0:seconds),duration=seconds,quota=quota,hostId=host,winnerId=winner,
                     teamBanked=bank,won=phase=="post"&&bank>=quota,round=round,phaseAge=Math.Max(0,now-phaseStart),
-                    winter=(phase=="playing"&&now>=deadline),players=members.Values.ToArray(),caches=caches.Values.ToArray()};
+                    winter=(phase=="playing"&&now>=deadline),players=members.Values.ToArray(),caches=caches.Values.ToArray(),matchId=matchId};
                 return new JavaScriptSerializer().Serialize(view);
             }
         }

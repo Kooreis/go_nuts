@@ -32,9 +32,14 @@ function B.read()
             r.id, r.host, r.round = tonumber(t[6]), tonumber(t[7]), tonumber(t[10])
         elseif t[1] == "p" and tonumber(t[2]) then
             r.players[tonumber(t[2])] = {id=tonumber(t[2]),name=t[3],status=t[4],X=tonumber(t[5]),Y=tonumber(t[6]),
-                Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11],ready=t[12]=="1"}
+                Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11],ready=t[12]=="1",
+                mouth=tonumber(t[14]) or 0,mouthGold=t[15]=="1",stash=tonumber(t[16]) or 0,skills={}}
+            if t[17] then
+                local stats=r.players[tonumber(t[2])].skills
+                for rank in t[17]:gmatch("%d+") do stats[#stats+1]=tonumber(rank) end
+            end
         elseif t[1] == "nut" then r.claimed[t[2]] = tonumber(t[3])
-        elseif t[1] == "cache" then r.caches[t[2]]={X=tonumber(t[3]),Y=tonumber(t[4]),Z=tonumber(t[5])} end
+        elseif t[1] == "cache" then r.caches[t[2]]={X=tonumber(t[3]),Y=tonumber(t[4]),Z=tonumber(t[5]),value=tonumber(t[6]) or 1} end
     end
     file:close()
     if r.phase and r.round and r.left and r.id and r.host and r.map then return r end
@@ -56,6 +61,13 @@ function B.pose(p,yaw,nuts,stamina,action)
     return write("pawn.tsv",("%d\t%.2f\t%.2f\t%.2f\t%.2f\t%d\t%.1f\t%s"):format(sequence,p.X,p.Y,p.Z,yaw,nuts,stamina,action),true)
 end
 function B.signal(name,value) return write(name,value,true) end
+function B.focus()
+    local file=lines("branch-focus.tsv")
+    if not file then return end
+    local id=tonumber(file:read("*l") or "")
+    file:close()
+    return id
+end
 function B.discard(name) if B.enabled then os.remove(dir.."/"..name) end end
 function B.branchBoards()
     local file=lines("branch-boards.tsv")

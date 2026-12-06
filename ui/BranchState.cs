@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
+using GoNuts.Progression;
 
 namespace GoNuts.Branch {
     public sealed class Squirrel {
@@ -15,9 +16,16 @@ namespace GoNuts.Branch {
         public int vote {get;set;}
         public int nuts {get;set;}
         public int banked {get;set;}
+        public int lifetimeValue {get;set;}
+        public int[] skills {get;set;}
         public double stamina {get;set;}
         public bool speaking {get;set;}
-        public Squirrel() { vote=-1; stamina=100; status="alive"; }
+        public Squirrel() { vote=-1; stamina=100; status="alive"; skills=Skills.Empty(); }
+    }
+    public sealed class ProgressView {
+        public int value {get;set;}
+        public int[] ranks {get;set;}
+        public ProgressView(){ranks=Skills.Empty();}
     }
     public sealed class Room {
         public string phase {get;set;}
@@ -39,7 +47,8 @@ namespace GoNuts.Branch {
         public int round {get;set;}
         public int teamBanked {get;set;}
         public List<Squirrel> players {get;set;}
-        public Room() { phase="title"; localId=""; hostId=""; map=-1; micMuted=true; players=new List<Squirrel>(); }
+        public ProgressView progress {get;set;}
+        public Room() { phase="title"; localId=""; hostId=""; map=-1; micMuted=true; players=new List<Squirrel>(); progress=new ProgressView(); }
         public Squirrel Local() { return players.Find(p=>p.id==localId); }
         public bool Host() {return localId!="" && localId==hostId;}
     }

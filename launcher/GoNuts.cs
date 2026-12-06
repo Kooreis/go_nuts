@@ -123,7 +123,7 @@ internal static class GoNuts
         var common=new[]{"--session",session,"--parent",pid};
         Process room=null,branch=null,accounts=null,player=null,hud=null;
         try {
-            room=Start(@"network\ForestRoom.exe",common.Concat(o.room),null,false);
+            room=Start(@"network\ForestRoom.exe",common.Concat(new[]{"--profile",o.profile}).Concat(o.room),null,false);
             accounts=Start(@"platform\Accounts.exe",new[]{Root,session,o.channel,pid},o.exchange==null?null:
                 new Dictionary<string,string>{{"GO_NUTS_EPIC_EXCHANGE",o.exchange}},true);
             branch=Start(@"ui\Branch.exe",common,null,false);

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
+using GoNuts.Progression;
 
 namespace GoNuts.Rooms {
     internal static class RoomChecks {
@@ -50,6 +51,36 @@ namespace GoNuts.Rooms {
             cmd(x,"freeze",66);Check(s(66).players[0].status=="alive","freeze rejected before winter");
             cmd(x,"freeze",73.1);Check(s(73.1).players[0].status=="frozen"&&s(73.1).players[1].status=="alive","winter supports frozen spectators and surviving peers");
             a.Tick(85.1);Check(s(85.1).phase=="post"&&s(85.1).teamBanked==0,"exposure deadline resolves final survivor and clears unreturned score");
+        }
+        static void ForagingSkills(){
+            var a=new Authority(15,12);
+            int x=a.Join("Hazel",true,0);
+            Action<string,double> send=(command,now)=>a.Do(x,command.Split('\t'),now);
+            Func<double,RoomView> read=now=>json.Deserialize<RoomView>(a.Snapshot(now));
+            send("skills\t0\t5\t0\t0\t0\t0",0);
+            Check(Skills.Capacity(read(0).players[0].skills)==1,"server rejected unearned cheek ranks");
+            send("skills\t100\t5\t0\t0\t0\t0",0);
+            Check(Skills.Capacity(read(0).players[0].skills)==5,"rank five allows five mouth slots");
+            send("ready\t1",0);send("open\t1",0);send("vote\t1",0);a.Tick(5);
+            send("entry\t0\t0\t0",5);send("loaded",5);send("pose\t1\t0\t0\t0\t0\t0\t100\tidle",5);
+            send("seed\tgold_rare\t0\t0\t0",6);send("pickup\tgold_rare",6);
+            for(int i=0;i<5;i++) {send("seed\tnut"+i+"\t0\t0\t0",6);send("pickup\tnut"+i,6);}
+            var p=read(6).players[0];
+            Check(p.mouth==5&&p.mouthValue==14&&p.mouthGold,"gold uses one slot and a full mouth blocks another pickup");
+            send("stash",7);p=read(7).players[0];
+            Check(p.mouth==0&&p.stash==14&&p.banked==0&&!p.mouthGold,"stashing empties cheeks and keeps the squirrel in the match");
+            send("pickup\tnut4",8);send("return",9);
+            Check(read(9).teamBanked==15&&read(9).won,"extraction banks stashed and carried nut value together");
+            var profile=new ProfileProgress(null);
+            var match=Guid.NewGuid().ToString("N");
+            Check(profile.Award(match,20)&&!profile.Award(match,20)&&Skills.Points(profile.State.value)==4,"each extraction awards points once");
+            profile.Rank(3,1);
+            Check(profile.State.ranks[3]==0,"child perks require their parent");
+            profile.Award(Guid.NewGuid().ToString("N"),9999);
+            for(int node=0;node<Skills.Tree.Length;node++)for(int i=0;i<5;i++)profile.Rank(node,1);
+            Check(Skills.Points(profile.State.value)==100&&Skills.Spent(profile.State.ranks)==100,"exactly 100 lifetime and assignable points");
+            for(int i=0;i<5;i++)profile.Rank(1,-1);
+            Check(profile.State.ranks[1]==1,"a refund preserves prerequisites for trained skills");
         }
         static void AudioMath(){
             var mixer=new Mixer();mixer.Add(1,Tone(20000));mixer.Add(2,Tone(20000));
@@ -140,7 +171,7 @@ namespace GoNuts.Rooms {
         internal static int Main(string[] args){
             try{
                 if(args.Length==2&&args[0]=="--pose-mailbox")PoseMailbox(args[1]);
-                else { AudioMath();DirectAuthority();Network();if(args.Contains("--devices"))DeviceCheck(); }
+                else { AudioMath();DirectAuthority();ForagingSkills();Network();if(args.Contains("--devices"))DeviceCheck(); }
                 Console.WriteLine("TOTAL "+checks+" passed");return 0;
             }
             catch(Exception err){Console.Error.WriteLine(err);return 1;}

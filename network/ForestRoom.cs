@@ -10,7 +10,7 @@ using System.Web.Script.Serialization;
 
 namespace GoNuts.Rooms {
     internal sealed class Options {
-        internal string directory,advertise,name,invite; internal int port=47821,duration=180,quota=12,parent;
+        internal string directory,profile,advertise,name,invite; internal int port=47821,duration=180,quota=12,parent;
         internal static Options Read(string[] args) {
             Options o=new Options();
             for(int i=0;i<args.Length;i++){
@@ -19,6 +19,7 @@ namespace GoNuts.Rooms {
                 string value=args[++i];
                 switch(option){
                     case "--session":o.directory=Path.GetFullPath(value);break;
+                    case "--profile":o.profile=Path.GetFullPath(value);break;
                     case "--seconds":o.duration=Number(value,5,3600);break;
                     case "--quota":o.quota=Number(value,1,100);break;
                     case "--port":o.port=Number(value,0,65535);break;
@@ -37,10 +38,13 @@ namespace GoNuts.Rooms {
     internal sealed class LocalSession:IDisposable {
         readonly Options options;readonly string dir;readonly JavaScriptSerializer json=new JavaScriptSerializer();
         readonly Process parent;
+        readonly ProfileProgress progression;
+        string profileSync="",awardError="";
         RoomServer server;RoomClient client;VoiceDevices devices;string activeInvite="",error="",lastPose="",lastJson;
         RoomView view=new RoomView(); int spectateId,spectateSeq;double lastTick,lastPing;bool quit;
         internal LocalSession(Options o){
             options=o;dir=o.directory;Directory.CreateDirectory(dir);
+            progression=new ProfileProgress(o.profile);
             if(o.parent>0)parent=Process.GetProcessById(o.parent);
             view.duration=o.duration;view.remaining=o.duration;view.quota=o.quota;
             if(o.name!=null)Connect(o.name,o.invite);
@@ -49,7 +53,7 @@ namespace GoNuts.Rooms {
             if(devices!=null){devices.Dispose();devices=null;}
             if(client!=null){client.Dispose();client=null;}
             if(server!=null){server.Dispose();server=null;}
-            activeInvite="";lastJson=null;lastPose="";spectateId=0;
+            activeInvite="";lastJson=null;lastPose="";spectateId=0;profileSync="";awardError="";
             view=new RoomView{duration=options.duration,remaining=options.duration,quota=options.quota};
         }
         void Connect(string name,string join){
@@ -60,8 +64,16 @@ namespace GoNuts.Rooms {
                     activeInvite=server.Invite;client=new RoomClient(server.LocalInvite,name,server.ownerKey);
                 }else {client=new RoomClient(join,name,null);activeInvite=join;}
                 RoomClient current=client;devices=new VoiceDevices(current.Voice);client.OnVoice=devices.Hear;
+                SyncSkills();
                 lastPose="";error="";
             }catch{CloseRoom();throw;}
+        }
+        void SyncSkills(){
+            if(client==null)return;
+            var p=progression.State;
+            string command="skills\t"+p.value+"\t"+String.Join("\t",p.ranks);
+            if(command==profileSync)return;
+            client.Command(command);profileSync=command;
         }
         internal void Run(){
             while(!quit && (parent==null||!parent.HasExited)){
@@ -115,6 +127,13 @@ namespace GoNuts.Rooms {
                             case "mute":if(devices!=null&&a.Length==2)devices.SetMute(a[1]!="0");continue;
                             case "ptt":if(devices!=null&&a.Length==2)devices.SetPtt(a[1]=="1");continue;
                             case "clearerror":error="";continue;
+                            case "rank":
+                                int node,delta;
+                                if((view.phase=="title"||view.phase=="lobby")&&a.Length==3&&Int32.TryParse(a[1],out node)&&Int32.TryParse(a[2],out delta)){
+                                    Member myself=view.players.FirstOrDefault(m=>m.id==view.localId);
+                                    if(myself==null||!myself.ready){progression.Rank(node,delta);SyncSkills();}
+                                }
+                                continue;
                         }
                     }
                     if(a[0]=="spectate"&&a.Length==2){int move;if(Int32.TryParse(a[1],out move))ChooseObserver(Math.Sign(move));continue;}
@@ -146,6 +165,16 @@ namespace GoNuts.Rooms {
             string remote=client==null?null:client.LastView;
             if(remote!=null&&remote!=lastJson){view=json.Deserialize<RoomView>(remote);lastJson=remote;}
             view.localId=client==null?0:client.Id;view.connected=client!=null;view.invite=activeInvite;view.error=error;
+            if((view.phase=="playing"||view.phase=="post")&&awardError!=view.matchId){
+                Member local=view.players.FirstOrDefault(m=>m.id==view.localId);
+                if(local!=null&&local.status=="returned"){
+                    try{progression.Award(view.matchId,local.banked);}
+                    catch(IOException ex){awardError=view.matchId;view.error=error="Progress could not be saved. "+ex.Message;}
+                    catch(UnauthorizedAccessException ex){awardError=view.matchId;view.error=error="Progress could not be saved. "+ex.Message;}
+                }
+            }
+            if(view.phase=="lobby")SyncSkills();
+            view.progress=progression.State;
             if(devices!=null) {
                 int game=0;
                 if(view.phase=="playing") {
@@ -158,9 +187,10 @@ namespace GoNuts.Rooms {
             ChooseObserver(0);view.spectateId=spectateId;
             StringBuilder s=new StringBuilder();
             s.AppendLine(String.Join("\t",new object[]{"room",view.phase,view.map,view.remaining,view.quota,view.localId,view.hostId,view.winnerId,view.teamBanked,view.round}));
-            foreach(Member p in view.players)s.AppendLine(String.Join("\t",new object[]{"p",p.id,p.name,p.status,Num(p.x),Num(p.y),Num(p.z),Num(p.yaw),p.nuts,Num(p.stamina),p.action,p.ready?"1":"0",p.vote}));
+            foreach(Member p in view.players)s.AppendLine(String.Join("\t",new object[]{"p",p.id,p.name,p.status,Num(p.x),Num(p.y),Num(p.z),Num(p.yaw),p.nuts,Num(p.stamina),p.action,p.ready?"1":"0",p.vote,
+                p.mouth,p.mouthGold?"1":"0",p.stash,String.Join(",",p.skills)}));
             foreach(Cache c in view.caches){
-                s.AppendLine(String.Join("\t",new object[]{"cache",c.id,Num(c.x),Num(c.y),Num(c.z)}));
+                s.AppendLine(String.Join("\t",new object[]{"cache",c.id,Num(c.x),Num(c.y),Num(c.z),c.value}));
                 if(c.owner!=0)s.AppendLine(String.Join("\t",new object[]{"nut",c.id,c.owner}));
             }
             Atomic(Path.Combine(dir,"world.tsv"),s.ToString());

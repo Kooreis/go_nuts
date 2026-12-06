@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using GoNuts.Progression;
 
 namespace GoNuts.Branch {
     internal sealed class Choice {
@@ -18,6 +20,7 @@ namespace GoNuts.Branch {
         internal double Time,Age; internal string Trouble="";
         internal bool Preview; private bool controllerAction;
         internal bool NativeScene;
+        internal string SquirrelFocus {get;private set;}
         internal string BoardLayout { get { return boards.ToString(); } }
         private readonly StringBuilder boards=new StringBuilder();
         private bool captureBoards;
@@ -67,7 +70,7 @@ namespace GoNuts.Branch {
         private void Paste(){try{if(Clipboard.ContainsText())Append(Clipboard.GetText());}catch(Exception){Flash("Clipboard unavailable");}}
         private void Append(string s){if(edit=="name") nickname=Session.Clean(nickname+s,24);else invitation=Session.Clean(invitation+s,320);}
         private void Erase(){if(edit=="name" && nickname.Length>0)nickname=nickname.Substring(0,nickname.Length-1);else if(edit=="invite" && invitation.Length>0)invitation=invitation.Substring(0,invitation.Length-1);}
-        internal void Back(){if(keyboard!=""){keyboard="";focus="field-"+edit;}else if(modal!=""){modal="";focus="";}else if(Room.phase=="title"){modal="quit";focus="cancel";}else if(Room.phase!="playing"){modal="leave";focus="cancel";}InvalidateVisual();}
+        internal void Back(){if(SquirrelFocus!=null){SquirrelFocus=null;focus="";}else if(keyboard!=""){keyboard="";focus="field-"+edit;}else if(modal!=""){modal="";focus="";}else if(Room.phase=="title"){modal="quit";focus="cancel";}else if(Room.phase!="playing"){modal="leave";focus="cancel";}InvalidateVisual();}
         internal void Activate(bool fromController=false) {controllerAction=fromController;var hit=choices.Find(c=>c.Id==focus);if(hit==null && choices.Count>0)hit=choices[0];if(hit!=null)hit.Action();}
         internal void Navigate(int dx,int dy) {
             if(choices.Count==0)return;
@@ -104,7 +107,7 @@ namespace GoNuts.Branch {
         }
         internal void SetRoom(Room next,double now) {
             if(next.phase!=phase){
-                phase=next.phase; focus="";modal="";keyboard="";pending="";
+                phase=next.phase; focus="";modal="";keyboard="";pending="";SquirrelFocus=null;
                 if(phase=="post" && !Preview) Drum.Play();
             }
             var here=new HashSet<string>(); foreach(var p in next.players){
@@ -113,6 +116,7 @@ namespace GoNuts.Branch {
             foreach(var k in new List<string>(arrivals.Keys)) if(!here.Contains(k))arrivals.Remove(k);
             if(nickname=="" && !String.IsNullOrWhiteSpace(Platform.displayName))nickname=Session.Clean(Platform.displayName,24);
             Room=next;
+            if(SquirrelFocus!=null&&SquirrelFocus!="0"&&!here.Contains(SquirrelFocus))SquirrelFocus=null;
         }
         private void Prompt(string kind){modal=kind;edit=kind=="join"?"invite":"name";focus="field-"+edit;if(String.IsNullOrWhiteSpace(nickname))nickname="Squirrel";}
         private void Submit() {
@@ -130,13 +134,15 @@ namespace GoNuts.Branch {
             left=(ActualWidth-1280*screenScale)/2;top=(ActualHeight-720*screenScale)/2;
             d.PushTransform(new TranslateTransform(left,top));d.PushTransform(new ScaleTransform(screenScale,screenScale));d.PushClip(new RectangleGeometry(new Rect(0,0,1280,720)));
             string p=Room.phase??"title";bool board=p=="choose"||p=="vote"||p=="lottery";
-            if(p=="loading"||p=="intro"){Load(d,p);}
+            if(SquirrelFocus!=null){SkillTree(d);}
+            else if(p=="loading"||p=="intro"){Load(d,p);}
             else {
                 if(!NativeScene)d.DrawImage(background,new Rect(-2,-2,1284,724));
                 if(p=="post"){Results(d);}else if(board){MapBoard(d);}else{
                     if(!NativeScene){Art.Bough(d);DrawTitleSign(d,p=="title");BranchSquirrels(d,p=="title");}
                     captureBoards=true;
                     if(p=="title")Title(d);else Lobby(d);
+                    SquirrelTargets(d,p=="title");
                     captureBoards=false;
                 }
             }
@@ -147,6 +153,66 @@ namespace GoNuts.Branch {
                 Art.Txt(d,msg,640,15,15,Art.Cream,false,770,true);
             }
             d.Pop();d.Pop();d.Pop();
+        }
+        private void SquirrelTargets(DrawingContext d,bool title) {
+            if(modal!="")return;
+            int count=title?1:Room.players.Count;
+            for(int seat=0;seat<count;seat++){
+                var squirrel=title?null:Room.players[seat];
+                string id=title?"0":squirrel.id;
+                double x=NativeScene?(title?742:362+seat*76):(title?778:Slot(seat));
+                Rect region=new Rect(x-36,NativeScene?359:TopOfBranch(x)-78,72,114);
+                bool hover=Hit(region,"squirrel-"+id,()=>{
+                    if(squirrel!=null&&id==Room.localId&&squirrel.ready)Send("ready","0");
+                    SquirrelFocus=id;focus="skills-back";InvalidateVisual();
+                },true);
+                if(hover)Art.Txt(d,id=="0"||id==Room.localId?"Edit skills":"View skills",x,region.Y-24,14,Art.Cream,true,108,true);
+            }
+            if(title&&count>0)Art.Txt(d,"Select your squirrel to open skills",742,497,16,Art.Cream,false,320,true);
+        }
+        private void SkillTree(DrawingContext d) {
+            Squirrel player=Room.players.Find(p=>p.id==SquirrelFocus);
+            bool own=SquirrelFocus=="0"||SquirrelFocus==Room.localId;
+            var progress=Room.progress??new ProgressView();
+            int value=own?progress.value:player==null?0:player.lifetimeValue;
+            int[] ranks=own?progress.ranks:player==null?Skills.Empty():player.skills;
+            if(!Skills.Valid(value,ranks))ranks=Skills.Empty();
+            if(!NativeScene){d.DrawImage(background,new Rect(0,0,1280,720));Art.SquirrelBody(d,270,552,3.15,0,Time*1.6);}
+            d.DrawRoundedRectangle(Art.B("#EE25342E"),Art.P("#BA9062",2),new Rect(508,39,737,642),15,15);
+            int level=Skills.Points(value),available=level-Skills.Spent(ranks);
+            string label=own&&player==null?"Your squirrel":player==null?"Squirrel":player.name;
+            Art.Txt(d,label,544,65,36,Art.Cream,true,648);
+            Art.Txt(d,"Level "+level+" / 100   ·   "+available+" unspent",545,113,19,Art.Honey,false,655);
+            string detail=level==Skills.PointLimit?"All skill points earned":
+                (value%Skills.ValuePerPoint)+" / "+Skills.ValuePerPoint+" returned nut value toward next level";
+            Art.Txt(d,detail,545,143,15,Art.Light,false,655);
+            double[] x={548,548,894,548,894},y={186,326,326,466,466};
+            string hint=own?"Return nuts to level up. Assign or refund ranks between rounds.":"Viewing this player’s skills";
+            Art.Line(d,Art.Honey,2,698,446,698,466);
+            Art.Line(d,Art.Honey,2,846,527,894,527);
+            for(int node=0;node<Skills.Tree.Length;node++){
+                Perk perk=Skills.Tree[node];int rank=ranks[node],key=node;
+                double px=x[node],py=y[node];
+                bool unlocked=perk.Parent<0||ranks[perk.Parent]>0;
+                var box=new Rect(px,py,294,119);
+                if(box.Contains(mouse))hint=perk.Description;
+                d.DrawRoundedRectangle(Art.B(unlocked?"#344A3C":"#2C3934"),Art.P(unlocked?"#77674D":"#4A5143",1),box,8,8);
+                Art.Txt(d,perk.Name,px+13,py+7,21,Art.Cream,true,212);
+                Art.Txt(d,rank+" / "+Skills.RankLimit,px+235,py+12,16,Art.Honey,true,54);
+                bool next=own&&rank<Skills.RankLimit;
+                string effect=unlocked?(next?"Next  ":"")+Skills.Detail(node,next?rank+1:rank):"Requires "+Skills.Tree[perk.Parent].Name+" I";
+                Art.Txt(d,effect,px+13,py+42,16,Art.Light,false,268);
+                for(int j=0;j<Skills.RankLimit;j++)
+                    d.DrawRoundedRectangle(Art.B(j<rank?Art.Honey:"#596451"),null,new Rect(px+13+j*20,py+82,14,6),2,2);
+                if(!own)continue;
+                bool ready=player!=null&&player.ready;
+                bool children=rank==1&&Enumerable.Range(0,Skills.Tree.Length).Any(i=>Skills.Tree[i].Parent==key&&ranks[i]>0);
+                Button(d,px+151,py+72,36,32,"−","refund-"+node,()=>Send("rank",key.ToString(),"-1"),false,!ready&&rank>0&&!children);
+                Button(d,px+195,py+72,83,32,"+  "+Skills.RankCost+" pts","rank-"+node,()=>Send("rank",key.ToString(),"1"),true,
+                    !ready&&unlocked&&rank<Skills.RankLimit&&available>=Skills.RankCost);
+            }
+            Art.Txt(d,hint,545,608,15,Art.Light,false,658);
+            Button(d,548,630,150,32,"Back","skills-back",Back);
         }
         private void DrawTitleSign(DrawingContext d,bool large) {
             d.PushTransform(new TranslateTransform(large?80:58,large?36:29));d.PushTransform(new RotateTransform(-2.5,185,65));
