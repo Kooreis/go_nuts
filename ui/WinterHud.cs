@@ -279,7 +279,7 @@ namespace GoNuts {
                 if (fill>0.5) dc.DrawRoundedRectangle(seconds<State.Duration*0.2 ? StormBar : Amber,null,new Rect(75,66,fill,4),2,2);
                 if(State.RoomMode&&State.CanStash) {
                     Text(dc,"Mouth "+State.Mouth+"/"+State.Capacity+"   ·   "+State.MouthValue+" value",BodyFont,15,Honey,75,79);
-                    string hint=State.AtEntrance?(State.Mouth>0?"E / X to stash   ·   Hold to return":"Hold E / X to return"):
+                    string hint=State.AtEntrance?(State.Mouth>0?"E / X to stash this mouthful":"E / X to return"):
                         (State.Mouth>=State.Capacity?"Mouth full   ·   Stash at the entrance":"Bring each mouthful to the entrance");
                     Text(dc,hint,BodyFont,12,Muted,75,102);
                 }

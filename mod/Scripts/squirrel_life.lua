@@ -233,14 +233,9 @@ function L.update(s,room,world,pc,pawn,now,dt)
                 local d=dist(pos,v); if d<=nearest then near=id; nearest=d end
             end
         end
-        if near then cmd(s,"revive",near);s.returnStart=nil
-        elseif atEntrance then
-            if (me.mouth or 0)>0 then cmd(s,"stash") end
-            s.returnStart=now
-        end
+        if near then cmd(s,"revive",near)
+        elseif atEntrance then cmd(s,(me.mouth or 0)>0 and "stash" or "return") end
     end
-    if not interact or not atEntrance then s.returnStart=nil
-    elseif s.returnStart and now-s.returnStart>=1 then cmd(s,"return");s.returnStart=nil end
     s.hadInteract=interact
     local action=swim and "swim" or pawn.IsClimbing and "climb" or not pawn.OnGround and "jump" or run and "run" or moving and "walk" or "idle"
     return pos,yaw,action
