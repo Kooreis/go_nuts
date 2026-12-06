@@ -111,7 +111,10 @@ local function tick()
     end
     if not B.enabled then
         if session.deadline then room.left=math.max(0,math.ceil(session.deadline-now)) end
-        me.nuts=0;for _,owner in pairs(room.claimed) do if owner==room.id then me.nuts=me.nuts+1 end end
+        me.nuts=0
+        for id,owner in pairs(room.claimed) do
+            if owner==room.id then me.nuts=me.nuts+(session.field.coords[id].value or 1) end
+        end
         me.status=session.life.soloStatus
     end
     if room.phase=="playing" and not session.total then session.total=math.max(1,room.left) end
@@ -127,6 +130,7 @@ end
 RegisterKeyBind(Key.F7,function()
     if not B.enabled and solo.phase=="post" then
         solo.round=solo.round+1;solo.phase="loading";solo.left=duration;solo.claimed={};solo.players[1].status="alive"
+        local p=solo.players[1];p.mouth,p.mouthValue,p.mouthGold,p.stash=0,0,false,0
     end
 end)
 LoopAsync(75,function()

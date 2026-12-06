@@ -77,7 +77,7 @@ foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $project 'mod/Scripts')
 }
 
 $sources = @('README.md','THIRD-PARTY-NOTICES.md','Play.ps1','launcher/GoNuts.cs','ui/WinterHud.cs','ui/Build-Branch.ps1',
-    'platform/Accounts.cs','platform/SteamAccount.cs','platform/EpicAccount.cs','platform/channel.txt')
+    'platform/Accounts.cs','platform/SteamAccount.cs','platform/EpicAccount.cs','platform/channel.txt','progression/Skills.cs')
 $sources += Get-ChildItem -LiteralPath (Join-Path $project 'ui') -Filter 'Branch*.cs' -File | ForEach-Object { 'ui/' + $_.Name }
 $sources += Get-ChildItem -LiteralPath (Join-Path $project 'network') -Filter '*.cs' -File | ForEach-Object { 'network/' + $_.Name }
 foreach ($name in $sources) { Copy-ReleaseFile (Join-Path $project $name) (Join-Path $stage $name) }

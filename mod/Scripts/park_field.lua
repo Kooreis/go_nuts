@@ -1,4 +1,5 @@
 local U=require("UEHelpers")
+local Carry=require("mouth_carry")
 local F={}
 local ink={R=0,G=0,B=0,A=0}
 local zero={X=0,Y=0,Z=0}
@@ -34,7 +35,25 @@ end
 local function nutData()
     return StaticFindObject("/Game/Blueprints/InventorySystems/ItemData/ID_Acorn.ID_Acorn")
 end
-local function cacheActor(p,pos)
+local function cacheActor(p,pos,gold)
+    if gold then
+        local model=Carry.nut(true)
+        if not live(model) then return end
+        local a=U.GetWorld():SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"),pos,{Pitch=0,Yaw=0,Roll=0})
+        if not live(a) then return end
+        a.StaticMeshComponent:SetMobility(2)
+        a.StaticMeshComponent:SetStaticMesh(model)
+        a:SetActorEnableCollision(false)
+        local light=a:AddComponentByClass(StaticFindObject("/Script/Engine.PointLightComponent"),false,
+            {Translation={X=0,Y=0,Z=10},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+        if live(light) then
+            light:SetIntensity(320)
+            light:SetAttenuationRadius(230)
+            light:SetLightColor({R=1,G=.63,B=.12,A=1},false)
+            light:SetCastShadows(false)
+        end
+        return a
+    end
     local inv=p.InventoryComp
     local data=nutData()
     if not live(inv) or not live(data) or not live(inv.ItemDataBase) then return end
@@ -42,9 +61,10 @@ local function cacheActor(p,pos)
     local a=inv.ItemDataBase:SpawnItem(p,data,1,transform,0,false,zero,nil)
     if live(a) then a.CanPickUp=false; return a end
 end
-local function embed(a,hit)
+local function embed(a,hit,gold)
     local center,extent={},{}
-    U.GetKismetSystemLibrary():GetComponentBounds(a.Mesh,center,extent,{})
+    local shape=gold and a.StaticMeshComponent or a.Mesh
+    U.GetKismetSystemLibrary():GetComponentBounds(shape,center,extent,{})
     local pos=a:K2_GetActorLocation()
     local normal,site=hit.ImpactNormal,hit.ImpactPoint
     if not center.X or not extent.X then return pos end
@@ -57,16 +77,21 @@ end
 local function spatialId(kind,pos)
     return ("%s_%d_%d_%d"):format(kind,round(pos.X/4),round(pos.Y/4),round(pos.Z/4))
 end
-local function plant(s,p,hit,tree)
+local function plant(s,p,hit,tree,gold)
     if not reliable(hit,tree) then return end
-    local id=spatialId(tree and "tree" or "soil",hit.ImpactPoint)
+    local id=spatialId(gold and "gold" or tree and "tree" or "soil",hit.ImpactPoint)
     if s.coords[id] then return end
-    local a=cacheActor(p,hit.ImpactPoint)
+    local a=cacheActor(p,hit.ImpactPoint,gold)
     if not a then return end
-    local pos=embed(a,hit)
+    local pos=embed(a,hit,gold)
+    pos.value=gold and 10 or 1
     s.coords[id],s.actors[id]=pos,a
     if s.bridge then s.bridge.command("seed",id,round(pos.X),round(pos.Y),round(pos.Z)) end
-    if tree then s.treeCount=s.treeCount+1 else s.groundCount=s.groundCount+1 end
+    if gold then
+        s.goldCount=s.goldCount+1
+        print(("[GoNuts Carry] golden acorn in canopy z=%.0f\n"):format(pos.Z))
+    elseif tree then s.treeCount=s.treeCount+1 else s.groundCount=s.groundCount+1 end
+    return true
 end
 local function groundCell(s,p,fx,fy,z)
     local key=fx.."_"..fy.."_"..math.floor(z/1200)
@@ -83,10 +108,16 @@ local function populate(s,p,origin)
         groundCell(s,p,x+dx,y+dy,origin.Z)
     end end
     -- Trace sideways onto real trunk collision. Tree caches sit in the bark.
+    local canopy={}
     for _,tree in ipairs(FindAllOf("BP_BaseTree_C") or {}) do
         if live(tree) then
             local base=tree:K2_GetActorLocation()
             local key="trunk"..spatialId("",base)
+            if s.goldCount<3 and distance(base,origin)<4800^2 and not s.goldTrees[key] then
+                local middle,extent={},{}
+                tree:GetActorBounds(false,middle,extent,false)
+                if extent.Z and extent.Z>=370 then canopy[#canopy+1]={key=key,base=base,middle=middle,extent=extent} end
+            end
             if distance(base,origin)<2400^2 and not s.cells[key] then
                 s.cells[key]=true
                 for i=1,3 do
@@ -96,6 +127,25 @@ local function populate(s,p,origin)
                     local outside={X=base.X+math.cos(angle)*300,Y=base.Y+math.sin(angle)*300,Z=target.Z}
                     plant(s,p,trace(p,outside,target),true)
                 end
+            end
+        end
+    end
+    table.sort(canopy,function(a,b) return a.extent.Z>b.extent.Z end)
+    for index=1,math.min(3-s.goldCount,#canopy) do
+        local t=canopy[index]
+        s.goldTrees[t.key]=true
+        local b,e,m=t.base,t.extent,t.middle
+        for _,height in ipairs({.94,.86,.78,.70}) do
+            local z=m.Z+e.Z*(height*2-1)
+            if z>b.Z+480 then
+                local found=false
+                for direction=1,8 do
+                    local angle=direction*math.pi/4
+                    local radius=math.max(420,e.X,e.Y)+100
+                    if plant(s,p,trace(p,{X=b.X+math.cos(angle)*radius,Y=b.Y+math.sin(angle)*radius,Z=z},
+                        {X=b.X,Y=b.Y,Z=z}),true,true) then found=true;break end
+                end
+                if found then break end
             end
         end
     end
@@ -150,7 +200,7 @@ end
 
 function F.new(bridge)
     npcClasses,handled=nil,{}
-    return {bridge=bridge,actors={},coords={},cells={},pending={},credited={},groundCount=0,treeCount=0,nextScan=0,nextPlants=0}
+    return {bridge=bridge,actors={},coords={},cells={},pending={},claimed={},groundCount=0,treeCount=0,goldCount=0,goldTrees={},nextScan=0,nextPlants=0}
 end
 function F.update(s,room,p,time,playing)
     local pos=p:K2_GetActorLocation()
@@ -170,22 +220,34 @@ function F.update(s,room,p,time,playing)
         s.nextPlants=time+1.5
     end
     for id,site in pairs(room.caches) do s.coords[id]=site end
+    local me=room.players[room.id]
+    local skill=me.skills and me.skills[1] or 0
+    local capacity=math.min(5,1+skill)
+    local reach=skill==5 and 72 or 49
     for id,site in pairs(s.coords) do
         local a=s.actors[id]
         local owner=room.claimed[id]
         if owner then
             if live(a) then a:K2_DestroyActor() end
             s.actors[id]=nil
-            if owner==room.id and not s.credited[id] then
-                -- Match banking is independent from free retail backpack slots.
-                p.InventoryComp:TryAddItem(nutData(),1,false)
-                s.credited[id]=true
+            if owner==room.id and site.value==10 and not s.claimed[id] then
+                s.claimed[id]=true
+                local path="/Game/Sounds/MetaSounds/MS_Goldenacornpickup.MS_Goldenacornpickup"
+                local cue=StaticFindObject(path)
+                if not live(cue) then cue=LoadAsset(path) end
+                if live(cue) then U.GetGameplayStatics():PlaySound2D(p,cue,.68,1,0,nil,nil,false) end
             end
         elseif distance(site,pos)<2500^2 then
-            if not live(a) then a=cacheActor(p,site);s.actors[id]=a end
-            if live(a) and room.players[room.id].status=="alive" and distance(site,pos)<49^2
+            if not live(a) then a=cacheActor(p,site,site.value==10);s.actors[id]=a end
+            if live(a) and me.status=="alive" and (me.mouth or 0)<capacity and distance(site,pos)<reach^2
                 and time>(s.pending[id] or -1) then
-                if s.bridge then s.bridge.command("pickup",id) else room.claimed[id]=room.id end
+                if s.bridge then s.bridge.command("pickup",id)
+                else
+                    room.claimed[id]=room.id
+                    me.mouth=(me.mouth or 0)+1
+                    me.mouthGold=me.mouthGold or site.value==10
+                    me.mouthValue=(me.mouthValue or 0)+(site.value or 1)
+                end
                 s.pending[id]=time+0.6
             end
         elseif live(a) then a:K2_DestroyActor();s.actors[id]=nil end

@@ -97,7 +97,7 @@ namespace GoNuts.Branch {
         private int gameId;private IntPtr game;private string phase="";private DateTime loadingStartedUtc;
         private double freezeRevealUntil;
         private bool wasWinter;
-        private string displayedBoards;
+        private string displayedBoards,displayedFocus;
         private bool hasNativeScene;
         private IntPtr hwnd;
         private Win.Rect lastViewport;
@@ -116,14 +116,14 @@ namespace GoNuts.Branch {
         }
         private void Stop(){if(shutting)return;shutting=true;timer.Stop();status.Close();Application.Current.Shutdown();}
         private void Command(string op,string[] args){try{link.Send(op,args);}catch(IOException ex){view.Trouble=ex.Message;}catch(UnauthorizedAccessException ex){view.Trouble=ex.Message;}}
-        private void PublishBoards(string layout) {
-            if(layout==displayedBoards)return;
-            string file=Path.Combine(link.Dir,"branch-boards.tsv");
+        private void PublishVisual(string name,string layout,ref string displayed) {
+            if(layout==displayed)return;
+            string file=Path.Combine(link.Dir,name);
             try {
                 File.WriteAllText(file+".tmp",layout,new System.Text.UTF8Encoding(false));
                 if(File.Exists(file))File.Replace(file+".tmp",file,null);
                 else File.Move(file+".tmp",file);
-                displayedBoards=layout;
+                displayed=layout;
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
         private bool MatchViewport(IntPtr target) {
@@ -199,7 +199,8 @@ namespace GoNuts.Branch {
                 // Show a loading runner, including the brief process-start gap.
                 if(r.phase=="playing" && game==IntPtr.Zero){var wait=new Room{phase="loading",map=r.map,players=r.players};view.SetRoom(wait,now);}
                 if(IsActive)pad.Poll(view,now);
-                PublishBoards(r.phase=="title"||r.phase=="lobby"?view.BoardLayout:"");
+                PublishVisual("branch-boards.tsv",r.phase=="title"||r.phase=="lobby"?view.BoardLayout:"",ref displayedBoards);
+                PublishVisual("branch-focus.tsv",view.SquirrelFocus??"",ref displayedFocus);
                 view.InvalidateVisual();
             }
         }

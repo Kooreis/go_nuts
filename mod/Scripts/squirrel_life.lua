@@ -1,4 +1,5 @@
 local U=require("UEHelpers")
+local Carry=require("mouth_carry")
 local L={}
 local function live(v) return v and v:IsValid() end
 local function dist(a,b) return (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2 end
@@ -31,7 +32,7 @@ local function avatar(world,pawn,pos,id)
     if live(material) then m:SetMaterial(0,material) end
     local r=original.RelativeRotation
     local v=original.RelativeLocation
-    return {actor=a,mesh=m,offset={X=v.X,Y=v.Y,Z=v.Z},angle=r.Yaw,mat=material,id=id}
+    return {actor=a,mesh=m,offset={X=v.X,Y=v.Y,Z=v.Z},angle=r.Yaw,mat=material,id=id,carry={}}
 end
 local function animate(v,keyName)
     if v.clip==keyName then return end
@@ -83,6 +84,8 @@ local function peers(s,world,pawn,room,dt)
                 if not v.pos or dist(v.pos,p)>450^2 then v.pos=point(p)
                 else v.pos={X=lagAxis(v.pos.X,p.X,t),Y=lagAxis(v.pos.Y,p.Y,t),Z=lagAxis(v.pos.Z,p.Z,t)} end
                 pose(v,v.pos,p.yaw,p.status=="downed" and 74 or 0)
+                if p.status=="alive" then Carry.update(v.carry,v.actor,v.mesh,p.mouth,p.mouthGold)
+                else Carry.clear(v.carry,v.mesh) end
                 v.state=p.status
             end
         end
@@ -92,6 +95,10 @@ local function cmd(s,action,...)
     if s.bridge then s.bridge.command(action,...)
     elseif action=="down" then s.soloStatus="downed"
     elseif action=="return" then s.soloStatus="returned"
+    elseif action=="stash" then
+        local p=s.soloPlayer
+        p.stash=(p.stash or 0)+(p.mouthValue or 0)
+        p.mouth,p.mouthValue,p.mouthGold=0,0,false
     elseif action=="freeze" then s.soloStatus="frozen" end
 end
 local function fade(pc,start,finish,seconds,hold)
@@ -162,7 +169,7 @@ local function spectator(s,world,pc,pawn,room,dt,bridge)
     if edge(pc,"Gamepad_RightShoulder") or edge(pc,"Right") then cmd(s,"spectate",1) end
 end
 function L.new(bridge,pos)
-    return {bridge=bridge,entry=point(pos),dry=point(pos),stamina=100,peers={},status="alive",soloStatus="alive"}
+    return {bridge=bridge,entry=point(pos),dry=point(pos),stamina=100,peers={},status="alive",soloStatus="alive",carry={}}
 end
 function L.update(s,room,world,pc,pawn,now,dt)
     local me=room.players[room.id]
@@ -170,7 +177,11 @@ function L.update(s,room,world,pc,pawn,now,dt)
     local yaw=pawn:K2_GetActorRotation().Yaw
     peers(s,world,pawn,room,dt)
     if not me then return pos,yaw,"idle" end
+    s.soloPlayer=me
     local status=me.status
+    local model=pawn:GetComponentByClass(StaticFindObject(meshClass))
+    if status=="alive" then Carry.update(s.carry,pawn,model,me.mouth,me.mouthGold)
+    else Carry.clear(s.carry,model) end
     if s.drownAt and status=="alive" and s.status=="downed" then
         clearActor(s.limp);s.limp=nil;pawn:SetActorHiddenInGame(false);pawn:ExitRagdoll();pawn:EnableInput(pc)
         s.stamina,s.drownAt,s.onShore,s.fading=45,nil,false,false
@@ -198,9 +209,10 @@ function L.update(s,room,world,pc,pawn,now,dt)
     local run=(key(pc,"LeftShift") or key(pc,"RightShift") or key(pc,"Gamepad_LeftThumbstick")) and
         moving and not swim and not s.exhausted and s.stamina>0
     pawn:Walk(not run); pawn:Sprint(run)
-    if swim then s.stamina=math.max(0,s.stamina-dt*11)
-    elseif run then s.stamina=math.max(0,s.stamina-dt*14)
-    else s.stamina=math.min(100,s.stamina+dt*12) end
+    local ranks=me.skills or {}
+    if swim then s.stamina=math.max(0,s.stamina-dt*11*(1-.08*(ranks[3] or 0)))
+    elseif run then s.stamina=math.max(0,s.stamina-dt*14*(1-.08*(ranks[2] or 0)))
+    else s.stamina=math.min(100,s.stamina+dt*12*(1+.10*(ranks[4] or 0))) end
     if s.stamina==0 then s.exhausted=true elseif s.stamina>=22 then s.exhausted=false end
     if pawn.OnGround and not swim then s.dry=point(pos) end
     if swim and s.stamina==0 then dizzy(s,pc,pawn,pos,now) end
@@ -209,10 +221,11 @@ function L.update(s,room,world,pc,pawn,now,dt)
             s.shelter=require("park_field").trace(pawn,{X=pos.X,Y=pos.Y,Z=pos.Z+30},{X=pos.X,Y=pos.Y,Z=pos.Z+310})~=nil
             s.shelterAt=now+0.6
         end
-        s.cold=(s.cold or 0)+dt*(s.shelter and 0.13 or (moving and 0.23 or 0.32))
+        s.cold=(s.cold or 0)+dt*(s.shelter and 0.13 or (moving and 0.23 or 0.32))*(1-.10*(ranks[5] or 0))
         if s.cold>=1 and now>(s.nextFreeze or 0) then cmd(s,"freeze");s.nextFreeze=now+0.75 end
     end
     local interact=key(pc,"E") or key(pc,"Gamepad_FaceButton_Left")
+    local atEntrance=dist(pos,s.entry)<=240^2
     if (interact and not s.hadInteract) or edge(pc,"E") or edge(pc,"Gamepad_FaceButton_Left") then
         local near,nearest=nil,165^2
         for id,v in pairs(room.players) do
@@ -220,9 +233,14 @@ function L.update(s,room,world,pc,pawn,now,dt)
                 local d=dist(pos,v); if d<=nearest then near=id; nearest=d end
             end
         end
-        if near then cmd(s,"revive",near)
-        elseif dist(pos,s.entry)<200^2 then cmd(s,"return") end
+        if near then cmd(s,"revive",near);s.returnStart=nil
+        elseif atEntrance then
+            if (me.mouth or 0)>0 then cmd(s,"stash") end
+            s.returnStart=now
+        end
     end
+    if not interact or not atEntrance then s.returnStart=nil
+    elseif s.returnStart and now-s.returnStart>=1 then cmd(s,"return");s.returnStart=nil end
     s.hadInteract=interact
     local action=swim and "swim" or pawn.IsClimbing and "climb" or not pawn.OnGround and "jump" or run and "run" or moving and "walk" or "idle"
     return pos,yaw,action

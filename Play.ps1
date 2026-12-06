@@ -21,11 +21,12 @@ if ($BuildOnly -or -not (Test-Path -LiteralPath $launcher)) {
 
     $references = @('WPF/WindowsBase.dll','WPF/PresentationCore.dll','WPF/PresentationFramework.dll','System.Xaml.dll','System.Web.Extensions.dll') |
         ForEach-Object { '/reference:' + (Join-Path $sdk $_) }
-    & $csc /nologo /target:winexe /optimize+ "/out:$ui/WinterHud.exe" @references (Join-Path $PSScriptRoot 'ui/WinterHud.cs')
+    & $csc /nologo /target:winexe /optimize+ "/out:$ui/WinterHud.exe" @references (Join-Path $PSScriptRoot 'ui/WinterHud.cs') (Join-Path $PSScriptRoot 'progression/Skills.cs')
     if ($LASTEXITCODE) { throw 'The winter HUD build failed.' }
     & (Join-Path $PSScriptRoot 'ui/Build-Branch.ps1') -OutputDirectory $ui
 
     $roomSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'network') -Filter '*.cs' -File).FullName
+    $roomSources += (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'progression/Skills.cs')).FullName
     & $csc /nologo /target:winexe /optimize+ "/out:$network/ForestRoom.exe" /reference:System.Web.Extensions.dll /reference:System.Security.dll @roomSources
     if ($LASTEXITCODE) { throw 'The room service build failed.' }
 

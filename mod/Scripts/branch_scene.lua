@@ -117,7 +117,7 @@ local function arrival(s,age,seat)
     return vec(mix(center.X+74,center.X,t),mix(s.branchY-205,y,t),
         mix(s.branchZ-29,s.branchZ,t)+34*math.sin(math.pi*t)),rot(82,mix(-40,0,t)),"run"
 end
-local function roster(s,r,now)
+local function roster(s,r,now,focus)
     local ids={}
     for id in pairs(r.players) do ids[#ids+1]=id end
     table.sort(ids)
@@ -128,15 +128,36 @@ local function roster(s,r,now)
         if not v then v=squirrel(s,id==0 and 0 or n);s.players[id]=v;v.joined=id==0 and now-4 or now end
         used[id]=true
         local p,angle,action=arrival(s,now-v.joined,id==0 and 5 or n-1)
+        if id==focus then
+            angle=rot(97+22*math.sin(now*.85),0,2*math.sin(now*1.7))
+            action="look"
+        end
         place(v.actor,p,angle)
         animate(s,v,action)
-        if id~=0 and now-v.joined>=2.1 then
+        v.actor:SetActorHiddenInGame(s.zoom>.30 and id~=s.focus)
+        if not focus and s.zoom<.12 and id~=0 and now-v.joined>=2.1 then
             local x=640+640*(p.Y-s.cameraPos.Y)/((p.X-s.cameraPos.X)*tan)
             board(s,"name"..id,x-37,440,74,31,r.players[id].name,r.players[id].ready)
         end
     end
     for id,v in pairs(s.players) do
         if not used[id] then v.actor:K2_DestroyActor();s.players[id]=nil end
+    end
+end
+local function frameCamera(s,focus,now)
+    local dt=math.min(.2,math.max(0,now-(s.frameAt or now)))
+    s.frameAt=now
+    if focus then s.focus=focus end
+    local selected=s.focus and s.players[s.focus]
+    s.zoom=mix(s.zoom,focus and selected and 1 or 0,math.min(1,dt*5))
+    if selected then
+        local head=selected.mesh:GetSocketLocation(FName("Head"))
+        local target=vec(head.X-112,head.Y+31,head.Z-1)
+        local b=s.cameraPos
+        place(s.camera,vec(mix(b.X,target.X,s.zoom),mix(b.Y,target.Y,s.zoom),mix(b.Z,target.Z,s.zoom)))
+    else place(s.camera,s.cameraPos) end
+    if not focus and s.zoom<.02 then
+        s.focus=nil;s.zoom=0;place(s.camera,s.cameraPos)
     end
 end
 local function set(s,pc)
@@ -146,7 +167,7 @@ local function set(s,pc)
     s.plank=shipped("Building/WorldBuildings/General/Planks","SM_WoodenPlank_01")
     s.squirrel=shipped("Characters/Squirrel","Frankensquirrel")
     assert(valid(s.plank) and valid(s.squirrel) and valid(branch) and valid(trunk),"Could not load the lobby meshes")
-    s.clips={idle=clip(s,"Idle2"),run=clip(s,"Running"),climb=clip(s,"Climbing2")}
+    s.clips={idle=clip(s,"Idle2"),run=clip(s,"Running"),climb=clip(s,"Climbing2"),look=clip(s,"Idle4_2")}
     s.cameraPos=vec(center.X-615,center.Y,center.Z+85)
     s.branchY=center.Y-139
     s.branchZ=center.Z+48
@@ -208,17 +229,22 @@ function M.update(world,pc,r,now)
         return true
     end
     if not scene then
-        scene={world=world,actors={},players={},boards={}}
+        scene={world=world,actors={},players={},boards={},zoom=0}
         set(scene,pc)
         print("[GoNuts Branch] Unreal lobby camera and squirrel mesh ready\n")
     end
     local s=scene
     local current=pc:GetViewTarget()
     if not valid(current) or current:GetAddress()~=s.camera:GetAddress() then pc:SetViewTargetWithBlend(s.camera,0,0,0,false) end
-    board(s,"title",62,33,327,92,"GO NUTS",true)
-    roster(s,r,now)
-    for _,row in ipairs(B.branchBoards()) do
-        board(s,"button"..row[1],row[2],row[3],row[4],row[5],row[7],row[6])
+    local focus=B.focus()
+    if focus and (phase=="title" and focus~=0 or phase=="lobby" and not r.players[focus]) then focus=nil end
+    roster(s,r,now,focus)
+    frameCamera(s,focus,now)
+    if not focus and s.zoom<.12 then
+        board(s,"title",62,33,327,92,"GO NUTS",true)
+        for _,row in ipairs(B.branchBoards()) do
+            board(s,"button"..row[1],row[2],row[3],row[4],row[5],row[7],row[6])
+        end
     end
     finishBoards(s)
     if s.phase~=phase then B.signal("branch-live.tsv",phase);s.phase=phase end
