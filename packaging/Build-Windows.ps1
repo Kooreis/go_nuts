@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$EosSdkDirectory = $env:GO_NUTS_EOS_SDK,
     [ValidateSet('steam','epic','direct')][string]$Channel,
-    [switch]$UpdateOnly
+    [switch]$UpdateOnly,
+    [switch]$StageOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ if (!$Channel) { $Channel = (Get-Content -LiteralPath (Join-Path $project 'platf
 if ($Channel -eq 'epic' -and !$EosSdkDirectory) { throw 'Supply -EosSdkDirectory to build the Epic channel.' }
 $game = (Resolve-Path -LiteralPath $GameDirectory).ProviderPath
 $output = [IO.Path]::GetFullPath($OutputDirectory)
+if ($StageOnly -and $UpdateOnly) { throw 'Use a full staged build for a standalone demo folder.' }
 if ($output -eq $project -or $output.StartsWith($project.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Select a release output directory outside the source repository.'
 }
@@ -29,8 +31,13 @@ if ((Get-FileHash -LiteralPath $shipping).Hash -ne '30baa04a23ba6e374cd849c6e250
 [void][IO.Directory]::CreateDirectory($output)
 $archiveName = 'GoNuts-' + $Channel + '-Windows-x64' + $(if ($UpdateOnly) {'-Update'}) + '.zip'
 $archivePath = Join-Path $output $archiveName
-if (Test-Path -LiteralPath $archivePath) { throw 'A release zip already exists here. Select a new output directory for this build.' }
-$stage = Join-Path $output ('staging-' + [Guid]::NewGuid().ToString('N'))
+if ($StageOnly) {
+    if (Get-ChildItem -LiteralPath $output -Force | Select-Object -First 1) { throw 'Select an empty demo output directory.' }
+    $stage = $output
+} else {
+    if (Test-Path -LiteralPath $archivePath) { throw 'A release zip already exists here. Select a new output directory for this build.' }
+    $stage = Join-Path $output ('staging-' + [Guid]::NewGuid().ToString('N'))
+}
 $runtime = Join-Path $stage 'runtime'
 $binaryDir = Join-Path $runtime 'SquirrelGame/Binaries/Win64'
 [void][IO.Directory]::CreateDirectory($runtime)
@@ -49,6 +56,11 @@ foreach ($line in $looseList) {
     if ($relative -eq 'SquirrelGame.exe') { continue }
     if ($relative -notmatch '^(Engine|SquirrelGame)/(Binaries|Content)/' -or $relative -match '(\.\.|:|\\)') {
         throw "Unexpected shipped manifest path: $relative"
+    }
+    if ($StageOnly -and $Channel -eq 'direct' -and
+        ($relative -match '^Engine/Binaries/(ThirdParty/CEF3/|Win64/EpicWebHelper\.exe$)' -or
+         $relative -match '^SquirrelGame/Content/Movies/(Far Seas|Game Studio Logo|Splash2)')) {
+        continue
     }
     Copy-ReleaseFile (Join-Path $game $relative) (Join-Path $runtime $relative)
 }
@@ -92,6 +104,10 @@ if ($EosSdkDirectory) {
 foreach ($name in @('GoNuts.exe','ui/WinterHud.exe','ui/Branch.exe','network/ForestRoom.exe','platform/Accounts.exe',
                    'runtime/SquirrelGame/Binaries/Win64/ue4ss/Mods/GoNuts/Scripts/main.lua')) {
     if (![IO.File]::Exists((Join-Path $stage $name))) { throw "Missing release output $name" }
+}
+if ($StageOnly) {
+    [pscustomobject]@{Stage=$stage;Launcher=(Join-Path $stage 'GoNuts.exe')}
+    return
 }
 
 $partial = Join-Path $output ('archive-' + [Guid]::NewGuid().ToString('N') + '.partial')

@@ -77,6 +77,16 @@ end
 local function spatialId(kind,pos)
     return ("%s_%d_%d_%d"):format(kind,round(pos.X/4),round(pos.Y/4),round(pos.Z/4))
 end
+local bucketSize,drawDistance=600,1950
+local function remember(s,id,site)
+    if s.coords[id] then return end
+    s.coords[id]=site
+    local x,y=math.floor(site.X/bucketSize),math.floor(site.Y/bucketSize)
+    local key=x.."_"..y
+    local bucket=s.buckets[key]
+    if not bucket then bucket={};s.buckets[key]=bucket end
+    bucket[id]=site
+end
 local function plant(s,p,hit,tree,gold)
     if not reliable(hit,tree) then return end
     local id=spatialId(gold and "gold" or tree and "tree" or "soil",hit.ImpactPoint)
@@ -85,7 +95,8 @@ local function plant(s,p,hit,tree,gold)
     if not a then return end
     local pos=embed(a,hit,gold)
     pos.value=gold and 10 or 1
-    s.coords[id],s.actors[id]=pos,a
+    remember(s,id,pos)
+    s.actors[id]=a
     if s.bridge then s.bridge.command("seed",id,round(pos.X),round(pos.Y),round(pos.Z)) end
     if gold then
         s.goldCount=s.goldCount+1
@@ -102,14 +113,14 @@ local function groundCell(s,p,fx,fy,z)
     local h=trace(p,{X=x,Y=y,Z=z+280},{X=x,Y=y,Z=z-1400})
     plant(s,p,h,false)
 end
-local function populate(s,p,origin)
+local function populate(s,p,origin,trees)
     local x,y=math.floor(origin.X/430),math.floor(origin.Y/430)
     for dx=-2,2 do for dy=-2,2 do
         groundCell(s,p,x+dx,y+dy,origin.Z)
     end end
     -- Trace sideways onto real trunk collision. Tree caches sit in the bark.
     local canopy={}
-    for _,tree in ipairs(FindAllOf("BP_BaseTree_C") or {}) do
+    for _,tree in ipairs(trees) do
         if live(tree) then
             local base=tree:K2_GetActorLocation()
             local key="trunk"..spatialId("",base)
@@ -200,36 +211,50 @@ end
 
 function F.new(bridge)
     npcClasses,handled=nil,{}
-    return {bridge=bridge,actors={},coords={},cells={},pending={},claimed={},groundCount=0,treeCount=0,goldCount=0,goldTrees={},nextScan=0,nextPlants=0}
+    return {bridge=bridge,actors={},coords={},buckets={},cells={},pending={},claimed={},groundCount=0,treeCount=0,goldCount=0,goldTrees={},nextScan=0,nextPlants=0,scans=0}
 end
 function F.update(s,room,p,time,playing)
     local pos=p:K2_GetActorLocation()
     if time>=s.nextScan then
-        removeNpcs(playing); s.nextScan=time+3
+        removeNpcs(playing)
+        s.scans=s.scans+1
+        s.nextScan=time+(s.scans<3 and 2 or 7)
     end
     if not playing then return end
     if time>=s.nextPlants and room.id==room.host then
         local before=s.groundCount+s.treeCount
-        populate(s,p,pos)
+        local trees=FindAllOf("BP_BaseTree_C") or {}
+        populate(s,p,pos,trees)
         for _,peer in pairs(room.players) do
-            if peer.id~=room.id and peer.status=="alive" and peer.X and (peer.X~=0 or peer.Y~=0) then populate(s,p,peer) end
+            if peer.id~=room.id and peer.status=="alive" and peer.X and (peer.X~=0 or peer.Y~=0) then populate(s,p,peer,trees) end
         end
         if before~=s.groundCount+s.treeCount then
             print(("[GoNuts] caches on verified surfaces soil=%d bark=%d\n"):format(s.groundCount,s.treeCount))
         end
         s.nextPlants=time+1.5
     end
-    for id,site in pairs(room.caches) do s.coords[id]=site end
+    if room.caches~=s.snapshot then
+        for id,site in pairs(room.caches) do remember(s,id,site) end
+        s.snapshot=room.caches
+    end
     local me=room.players[room.id]
     local skill=me.skills and me.skills[1] or 0
     local capacity=math.min(5,1+skill)
     local reach=skill==5 and 72 or 49
-    for id,site in pairs(s.coords) do
+    for id,a in pairs(s.actors) do
+        if room.claimed[id] or distance(pos,s.coords[id])>drawDistance^2 then
+            if live(a) then a:K2_DestroyActor() end
+            s.actors[id]=nil
+        end
+    end
+    local bx,by=math.floor(pos.X/bucketSize),math.floor(pos.Y/bucketSize)
+    local span=math.ceil(drawDistance/bucketSize)
+    for x=bx-span,bx+span do for y=by-span,by+span do
+        local bucket=s.buckets[x.."_"..y]
+        if bucket then for id,site in pairs(bucket) do
         local a=s.actors[id]
         local owner=room.claimed[id]
         if owner then
-            if live(a) then a:K2_DestroyActor() end
-            s.actors[id]=nil
             if owner==room.id and site.value==10 and not s.claimed[id] then
                 s.claimed[id]=true
                 local path="/Game/Sounds/MetaSounds/MS_Goldenacornpickup.MS_Goldenacornpickup"
@@ -237,7 +262,7 @@ function F.update(s,room,p,time,playing)
                 if not live(cue) then cue=LoadAsset(path) end
                 if live(cue) then U.GetGameplayStatics():PlaySound2D(p,cue,.68,1,0,nil,nil,false) end
             end
-        elseif distance(site,pos)<2500^2 then
+        elseif distance(site,pos)<drawDistance^2 then
             if not live(a) then a=cacheActor(p,site,site.value==10);s.actors[id]=a end
             if live(a) and me.status=="alive" and (me.mouth or 0)<capacity and distance(site,pos)<reach^2
                 and time>(s.pending[id] or -1) then
@@ -250,8 +275,9 @@ function F.update(s,room,p,time,playing)
                 end
                 s.pending[id]=time+0.6
             end
-        elseif live(a) then a:K2_DestroyActor();s.actors[id]=nil end
-    end
+        end
+        end end
+    end end
 end
 function F.clear(s)
     if not s then return end

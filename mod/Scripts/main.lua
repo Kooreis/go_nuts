@@ -76,8 +76,7 @@ end
 local function tick()
     local world,pc=U.GetWorld(),U.GetPlayerController()
     if not valid(world) or not valid(pc) then return end
-    local pawn=pc:K2_GetPawn()
-    Look.update(world,pc,pawn)
+    Look.update(world,pc)
     local room=B.enabled and B.read() or (not B.enabled and solo)
     if not room then return end
     if B.enabled and Branch.update(world,pc,room,U.GetGameplayStatics():GetRealTimeSeconds(world)) then return end
@@ -93,6 +92,7 @@ local function tick()
         if phase~="post" then start(room,world) end
         return
     end
+    local pawn=pc:K2_GetPawn()
     if not world:GetFullName():find(map..".",1,true) or not valid(pawn) or not valid(pawn.InventoryComp) then return end
     local me=room.players[room.id]
     if not me then return end
@@ -133,12 +133,25 @@ RegisterKeyBind(Key.F7,function()
         local p=solo.players[1];p.mouth,p.mouthValue,p.mouthGold,p.stash=0,0,false,0
     end
 end)
-LoopAsync(75,function()
-    if busy then return end
-    busy=true
-    ExecuteInGameThread(function()
-        local ok,err=pcall(tick)
-        busy=false
-        if not ok and tostring(err)~=problem then problem=tostring(err);print("[GoNuts] error "..problem.."\n") end
+local function guard(label,action)
+    local ok,err=xpcall(action,debug.traceback)
+    if not ok and err~=problem then
+        problem=err
+        print("[GoNuts] error "..label..": "..tostring(err).."\n")
+    end
+end
+if EngineTickAvailable and type(LoopInGameThreadAfterFrames)=="function" and type(LoopInGameThreadWithDelay)=="function" then
+    Branch.useFrameUpdates()
+    LoopInGameThreadAfterFrames(1,function() guard("branch motion",Branch.onFrame) end)
+    LoopInGameThreadWithDelay(75,function() guard("room update",tick) end)
+    print("[GoNuts Branch] motion synchronized to Unreal frames\n")
+else
+    LoopAsync(75,function()
+        if busy then return end
+        busy=true
+        ExecuteInGameThread(function()
+            guard("room update",tick)
+            busy=false
+        end)
     end)
-end)
+end

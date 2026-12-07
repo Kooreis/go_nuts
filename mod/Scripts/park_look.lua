@@ -6,9 +6,9 @@ local function valid(o) return o and o:IsValid() end
 
 function M.update(world, pc)
     if not valid(pc) or not valid(world) then return end
-    local worldName = world:GetFullName()
-    if worldName ~= lastWorld then
-        lastWorld, settingsApplied = worldName, false
+    local worldId = world:GetAddress()
+    if worldId ~= lastWorld then
+        lastWorld, settingsApplied = worldId, false
     end
     if settingsApplied then return end
     local system = UE.GetKismetSystemLibrary()
@@ -59,7 +59,7 @@ function M.update(world, pc)
     end
     settingsApplied = true
     print(("[GoNuts Look] %s scale=%d percentage=%.2f filter=%d grading=%s\n"):format(
-        worldName,scale,system:GetConsoleVariableFloatValue("r.ScreenPercentage"),
+        world:GetFullName(),scale,system:GetConsoleVariableFloatValue("r.ScreenPercentage"),
         system:GetConsoleVariableIntValue("r.Upscale.Quality"),tostring(valid(volume))))
 end
 return M

@@ -40,6 +40,9 @@ namespace GoNuts.Rooms {
         readonly Process parent;
         readonly ProfileProgress progression;
         string profileSync="",awardError="";
+        string publishedCacheData;
+        long cacheGeneration;
+        int cacheRound=-1,cacheCount,cacheOwners;
         RoomServer server;RoomClient client;VoiceDevices devices;string activeInvite="",error="",lastPose="",lastJson;
         RoomView view=new RoomView(); int spectateId,spectateSeq;double lastTick,lastPing;bool quit;
         internal LocalSession(Options o){
@@ -54,6 +57,7 @@ namespace GoNuts.Rooms {
             if(client!=null){client.Dispose();client=null;}
             if(server!=null){server.Dispose();server=null;}
             activeInvite="";lastJson=null;lastPose="";spectateId=0;profileSync="";awardError="";
+            cacheRound=-1;
             view=new RoomView{duration=options.duration,remaining=options.duration,quota=options.quota};
         }
         void Connect(string name,string join){
@@ -154,12 +158,31 @@ namespace GoNuts.Rooms {
         }
         static string Num(double n){return n.ToString("0.###",Values.Culture);}
         static readonly Encoding Utf8=new UTF8Encoding(false);
-        static void Atomic(string path,string data){
+        static bool Atomic(string path,string data){
             string tmp=path+".writing";
             try{
                 File.WriteAllText(tmp,data,Utf8);
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
-            }catch(IOException){/* A short-lived reader can hold the old snapshot; the next tick retries. */}
+                return true;
+            }catch(IOException){return false;}
+            catch(UnauthorizedAccessException){return false;}
+        }
+        void PublishCaches(){
+            int owners=0;
+            foreach(Cache c in view.caches)owners+=c.owner;
+            if(cacheRound==view.round&&cacheCount==view.caches.Length&&cacheOwners==owners)return;
+            var contents=new StringBuilder();
+            foreach(Cache c in view.caches){
+                contents.AppendLine(String.Join("\t",new object[]{"cache",c.id,Num(c.x),Num(c.y),Num(c.z),c.value}));
+                if(c.owner!=0)contents.AppendLine(String.Join("\t",new object[]{"nut",c.id,c.owner}));
+            }
+            string next=contents.ToString();
+            if(next!=publishedCacheData){
+                long generation=cacheGeneration+1;
+                if(!Atomic(Path.Combine(dir,"caches.tsv"),generation+"\n"+next))return;
+                cacheGeneration=generation;publishedCacheData=next;
+            }
+            cacheRound=view.round;cacheCount=view.caches.Length;cacheOwners=owners;
         }
         void Publish(){
             string remote=client==null?null:client.LastView;
@@ -185,14 +208,11 @@ namespace GoNuts.Rooms {
             }
             view.micMuted=devices==null||devices.Muted;view.voice=devices==null?"Microphone muted":devices.Status;view.pushToTalk=devices!=null&&devices.Ptt;
             ChooseObserver(0);view.spectateId=spectateId;
+            PublishCaches();
             StringBuilder s=new StringBuilder();
-            s.AppendLine(String.Join("\t",new object[]{"room",view.phase,view.map,view.remaining,view.quota,view.localId,view.hostId,view.winnerId,view.teamBanked,view.round}));
+            s.AppendLine(String.Join("\t",new object[]{"room",view.phase,view.map,view.remaining,view.quota,view.localId,view.hostId,view.winnerId,view.teamBanked,view.round,cacheGeneration}));
             foreach(Member p in view.players)s.AppendLine(String.Join("\t",new object[]{"p",p.id,p.name,p.status,Num(p.x),Num(p.y),Num(p.z),Num(p.yaw),p.nuts,Num(p.stamina),p.action,p.ready?"1":"0",p.vote,
                 p.mouth,p.mouthGold?"1":"0",p.stash,String.Join(",",p.skills)}));
-            foreach(Cache c in view.caches){
-                s.AppendLine(String.Join("\t",new object[]{"cache",c.id,Num(c.x),Num(c.y),Num(c.z),c.value}));
-                if(c.owner!=0)s.AppendLine(String.Join("\t",new object[]{"nut",c.id,c.owner}));
-            }
             Atomic(Path.Combine(dir,"world.tsv"),s.ToString());
             Atomic(Path.Combine(dir,"spectate.tsv"),spectateSeq+"\t"+spectateId+"\n");
             Atomic(Path.Combine(dir,"companion.json"),json.Serialize(view));
