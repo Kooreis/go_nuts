@@ -4,6 +4,8 @@ Bring your haul back to the entrance before winter claims the branch. Up to eigh
 
 ## Play on Windows
 
+If this folder contains **GoNuts.exe** and a **runtime** folder, open **GoNuts.exe** to play directly. Use **Host a branch** for a solo demo or share its private invite link for multiplayer.
+
 For an update ZIP, extract a fresh copy of the [Go Nuts v1 Windows release](https://github.com/Kooreis/go_nuts/releases/tag/v1.0.0), then extract the update into that folder alongside its existing **GoNuts.exe**, replacing the files when prompted. Open **GoNuts.exe**. The first round defaults to borderless fullscreen and uses a pixelated render with color-graded lighting. Profiles live under %LOCALAPPDATA%\Go Nuts\Branch.
 
 1. **Host a branch**, then copy the private invite link. Friends paste it into **Join a branch**. The title and lobby render in Unreal, with engraved wood lettering and animated game squirrels. A room works with one to eight players. For internet play, the host must be reachable on TCP 47821, for example through a forwarded port or a shared private network. A host can set the advertised address with --advertise and the listening port with --port.
@@ -35,5 +37,9 @@ Use Windows x64, .NET Framework 4.8, Squirreled Away Steam build **19413991**, a
     .\packaging\Build-Windows.ps1 -GameDirectory 'C:\Path\To\Squirreled Away' -UE4SSZip 'C:\Path\To\UE4SS_v4.0.0.zip' -OutputDirectory 'C:\Path\To\GoNuts-build'
 
 Choose the branch for the desired provider or specify -Channel explicitly. For Epic, pass -EosSdkDirectory with Epic.OnlineServices.dll and EOSSDK-Win64-Shipping.dll. Add -UpdateOnly to build a smaller ZIP containing the Go Nuts update for an existing v1 folder.
+
+Add **-StageOnly -Channel direct** to stage a playable demo in an empty directory. The demo uses private rooms and ships without the embedded web browser or startup logo movies.
+
+The local **cooked-assets** directory contains the four maps and their streaming cells, squirrel assets, water Blueprints, and the selected packages' transitive dependencies from the shipped Windows build. **asset-inventory.json** records source paths, hashes, and unresolved references. These are Windows-cooked IoStore payloads. The playable demo uses the compatible mounted containers and the original compiled movement and water code.
 
 [Third-party notices](THIRD-PARTY-NOTICES.md)

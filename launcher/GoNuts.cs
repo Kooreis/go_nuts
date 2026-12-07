@@ -134,7 +134,7 @@ internal static class GoNuts
                 Directory.CreateDirectory(Path.GetDirectoryName(settings));
                 File.WriteAllText(settings,"[/Script/SquirrelGame.SquirrelGameUserSettings]\r\nVersion=5\r\nFullscreenMode=1\r\nLastConfirmedFullscreenMode=1\r\nPreferredFullscreenMode=1\r\n",Utf8);
             }
-            player=Start(game,new[]{"-nosteam","-UserDir="+o.profile},new Dictionary<string,string>{
+            player=Start(game,new[]{"-nosteam","-NoStartupMovies","-UserDir="+o.profile},new Dictionary<string,string>{
                 {"GO_NUTS_SESSION",session},{"GO_NUTS_PIXEL_SCALE",o.scale.ToString()},{"GO_NUTS_BORDERLESS",first?"1":"0"}},false);
             File.WriteAllText(Path.Combine(session,"game.pid"),player.Id.ToString(),Utf8);
             hud=Start(@"ui\WinterHud.exe",new[]{"--pid",player.Id.ToString(),"--session",session},null,false);

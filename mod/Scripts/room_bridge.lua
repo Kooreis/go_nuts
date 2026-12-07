@@ -1,6 +1,8 @@
 local B = {}
 local dir = os.getenv("GO_NUTS_SESSION")
 local sequence, prefix = 0, tostring(os.time())
+local cacheGeneration,cacheRound
+local knownCaches,knownClaims={},{}
 B.enabled = dir and dir ~= ""
 
 local function lines(name)
@@ -11,6 +13,28 @@ local function fields(line)
     local out = {}
     for value in (line:gsub("\r$","") .. "\t"):gmatch("([^\t]*)\t") do out[#out+1] = value end
     return out
+end
+local function cacheLine(caches,claimed,t)
+    if t[1]=="nut" then claimed[t[2]]=tonumber(t[3])
+    elseif t[1]=="cache" then
+        local x,y,z=tonumber(t[3]),tonumber(t[4]),tonumber(t[5])
+        if x and y and z then caches[t[2]]={X=x,Y=y,Z=z,value=tonumber(t[6]) or 1} end
+    end
+end
+local function applyCaches(room,generation)
+    if generation~=cacheGeneration then
+        local file=lines("caches.tsv")
+        if file then
+            if tonumber(file:read("*l") or "")==generation then
+                local caches,claims={},{}
+                for line in file:lines() do cacheLine(caches,claims,fields(line)) end
+                knownCaches,knownClaims=caches,claims
+                cacheGeneration,cacheRound=generation,room.round
+            end
+            file:close()
+        end
+    elseif cacheGeneration then cacheRound=room.round end
+    if cacheRound==room.round then room.caches,room.claimed=knownCaches,knownClaims end
 end
 local function write(name, data, replace)
     local path = dir .. "/" .. name
@@ -25,11 +49,13 @@ function B.read()
     local file = lines("world.tsv")
     if not file then return end
     local r = {players={}, claimed={}, caches={}}
+    local generation
     for line in file:lines() do
         local t = fields(line)
         if t[1] == "room" then
             r.phase, r.map, r.left, r.quota = t[2], tonumber(t[3]), tonumber(t[4]), tonumber(t[5])
             r.id, r.host, r.round = tonumber(t[6]), tonumber(t[7]), tonumber(t[10])
+            generation=tonumber(t[11])
         elseif t[1] == "p" and tonumber(t[2]) then
             r.players[tonumber(t[2])] = {id=tonumber(t[2]),name=t[3],status=t[4],X=tonumber(t[5]),Y=tonumber(t[6]),
                 Z=tonumber(t[7]),yaw=tonumber(t[8]),nuts=tonumber(t[9]),stamina=tonumber(t[10]),action=t[11],ready=t[12]=="1",
@@ -38,11 +64,13 @@ function B.read()
                 local stats=r.players[tonumber(t[2])].skills
                 for rank in t[17]:gmatch("%d+") do stats[#stats+1]=tonumber(rank) end
             end
-        elseif t[1] == "nut" then r.claimed[t[2]] = tonumber(t[3])
-        elseif t[1] == "cache" then r.caches[t[2]]={X=tonumber(t[3]),Y=tonumber(t[4]),Z=tonumber(t[5]),value=tonumber(t[6]) or 1} end
+        else cacheLine(r.caches,r.claimed,t) end
     end
     file:close()
-    if r.phase and r.round and r.left and r.id and r.host and r.map then return r end
+    if r.phase and r.round and r.left and r.id and r.host and r.map then
+        if generation then applyCaches(r,generation) end
+        return r
+    end
 end
 function B.target()
     local f=lines("spectate.tsv")
